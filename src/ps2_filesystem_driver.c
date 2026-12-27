@@ -197,19 +197,21 @@ void init_only_boot_ps2_filesystem_driver() {
 /* When booting from a USB device, it is not directly ready
  * so we try to open the folder again until it succeeds.
  */
-bool waitUntilDeviceIsReady(char *path) {
+bool ps2_wait_for_path(const char *path, int attempts) {
     struct stat buffer;
     int ret = -1;
-    int retries = 500;
 
-    while (ret != 0 && retries > 0) {
+    while (ret != 0 && attempts > 0) {
         ret = stat(path, &buffer);
-        /* Wait untill the device is ready */
         nopdelay();
 
-        retries--;
+        attempts--;
     }
 
     return ret == 0;
+}
+
+bool waitUntilDeviceIsReady(char *path) {
+    return ps2_wait_for_path(path, 500);
 }
 #endif

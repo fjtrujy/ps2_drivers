@@ -40,7 +40,7 @@ static int staged_module_present(uint32_t id)
 }
 
 /* Run the boot policy with simulated transport readiness and real staged
- * modules. U = USB, M = MX4SIO, W = wait. Lowercase marks teardown (s = SIO2MAN). */
+ * modules. U = USB, M = MX4SIO, P = USB probe, W = full wait. Lowercase marks teardown (s = SIO2MAN). */
 const struct ps2_irx_module ps2_irx_mx4sio_bd = {PS2_IRX_ID_MX4SIO_BD, NULL, NULL};
 static char calls[16];
 static unsigned call_count;
@@ -50,6 +50,13 @@ enum USB_INIT_STATUS init_usb_driver(bool dependencies)
 {
     calls[call_count++] = dependencies ? 'U' : '?';
     return usb_ok ? USB_INIT_STATUS_IRX_OK : USB_INIT_STATUS_USBMASS_BD_IRX_ERROR;
+}
+
+bool ps2_wait_for_path(const char *path, int attempts)
+{
+    (void)path;
+    calls[call_count++] = attempts == 50 ? 'P' : '?';
+    return usb_ready;
 }
 
 bool waitUntilDeviceIsReady(char *path)
@@ -77,12 +84,12 @@ static int check_removable_boot(void)
         int usb_ok, usb_ready;
         const char *expected;
     } cases[] = {
-        {"mass:/", 0, 1, 1, "UWu"},
-        {"mass0:/app", PS2_DRIVER_REQ_JOYSTICK | PS2_DRIVER_REQ_AUDIO, 1, 1, "UWu"},
-        {"mass1:/app", PS2_DRIVER_REQ_MEMCARD, 1, 1, "UWu"},
-        {"mass:/", PS2_DRIVER_REQ_SIO2MAN, 1, 1, "UWu"},
-        {"mass:/", PS2_DRIVER_REQ_AUDIO, 1, 1, "UWu"},
-        {"mass:/app", 0, 1, 0, "UWMWmsu"},
+        {"mass:/", 0, 1, 1, "UPu"},
+        {"mass0:/app", PS2_DRIVER_REQ_JOYSTICK | PS2_DRIVER_REQ_AUDIO, 1, 1, "UPu"},
+        {"mass1:/app", PS2_DRIVER_REQ_MEMCARD, 1, 1, "UPu"},
+        {"mass:/", PS2_DRIVER_REQ_SIO2MAN, 1, 1, "UPu"},
+        {"mass:/", PS2_DRIVER_REQ_AUDIO, 1, 1, "UPu"},
+        {"mass:/app", 0, 1, 0, "UPMWmsu"},
         {"mass0:/app", 0, 0, 0, "UMWmsu"},
         {"mx4sio:/", 0, 1, 1, "UMWmsu"},
         {"mx4sio0:/", 0, 1, 1, "UMWmsu"},

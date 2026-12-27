@@ -6,6 +6,10 @@
 
 EXTERN_PS2_IRX_MODULE(mx4sio_bd);
 
+/* Limit the extra delay before falling back to MX4SIO on shared paths. */
+enum { PS2_USB_PROBE_ATTEMPTS = 50 };
+bool ps2_wait_for_path(const char *path, int attempts);
+
 /* Return whether the MX4SIO initialization path ran, including any
  * dependencies that need cleanup if the adapter itself failed to load. */
 static inline bool ps2_boot_init_removable(enum BootDeviceIDs device, char *cwd)
@@ -17,7 +21,7 @@ static inline bool ps2_boot_init_removable(enum BootDeviceIDs device, char *cwd)
     /* BDM exposes both transports as massN:. Give USB time to mount before
      * starting MX4SIO: its periodic card detection can block PADMAN on SIO2
      * even when no adapter is present. Explicit mx4sio: paths still load it. */
-    if (mass && usb >= 0 && waitUntilDeviceIsReady(cwd)) {
+    if (mass && usb >= 0 && ps2_wait_for_path(cwd, PS2_USB_PROBE_ATTEMPTS)) {
         ps2_irx_release(&ps2_irx_mx4sio_bd);
         return false;
     }
