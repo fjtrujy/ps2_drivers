@@ -358,6 +358,8 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/src/ps2_drivers_img.c"
         "${CMAKE_SOURCE_DIR}/src/ps2_boot_device.c"
         "${CMAKE_SOURCE_DIR}/src/ps2_drivers_img_internal.h"
+        "${CMAKE_SOURCE_DIR}/src/ps2_removable_boot.h"
+        "${CMAKE_SOURCE_DIR}/include/ps2_irx_module.h"
         "${CMAKE_SOURCE_DIR}/tools/ps2_irximg_stage_test.c"
         "${CMAKE_SOURCE_DIR}/include/ps2_boot_device.h"
         "${CMAKE_SOURCE_DIR}/include/ps2_drivers_img.h"

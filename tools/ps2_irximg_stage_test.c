@@ -8,6 +8,7 @@
 
 #include "ps2_drivers_img_internal.h"
 #include "ps2_irx_ids.h"
+#include "ps2_removable_boot.h"
 
 struct stage_case {
     const char *name;
@@ -36,6 +37,87 @@ static int staged_module_present(uint32_t id)
 
     return ps2_drivers_img_get_staged(id, &data, &size) == 0 &&
            data != NULL && size != 0u;
+}
+
+/* Run the boot policy with simulated transport readiness and real staged
+ * modules. U = USB, M = MX4SIO, W = wait. Lowercase marks teardown (s = SIO2MAN). */
+const struct ps2_irx_module ps2_irx_mx4sio_bd = {PS2_IRX_ID_MX4SIO_BD, NULL, NULL};
+static char calls[16];
+static unsigned call_count;
+static int usb_ok, usb_ready;
+
+enum USB_INIT_STATUS init_usb_driver(bool dependencies)
+{
+    calls[call_count++] = dependencies ? 'U' : '?';
+    return usb_ok ? USB_INIT_STATUS_IRX_OK : USB_INIT_STATUS_USBMASS_BD_IRX_ERROR;
+}
+
+bool waitUntilDeviceIsReady(char *path)
+{
+    (void)path;
+    calls[call_count++] = 'W';
+    return usb_ready || strchr(calls, 'M') != NULL;
+}
+
+enum MX4SIO_INIT_STATUS init_mx4sio_driver(bool dependencies)
+{
+    calls[call_count++] = dependencies ? 'M' : '?';
+    return MX4SIO_INIT_STATUS_OK;
+}
+
+void deinit_mx4sio_driver(bool dependencies) { calls[call_count++] = dependencies ? '?' : 'm'; }
+void deinit_sio2man_driver(void) { calls[call_count++] = 's'; }
+void deinit_usb_driver(bool dependencies) { calls[call_count++] = dependencies ? 'u' : '?'; }
+
+static int check_removable_boot(void)
+{
+    static const struct {
+        char path[32];
+        uint32_t extra;
+        int usb_ok, usb_ready;
+        const char *expected;
+    } cases[] = {
+        {"mass:/", 0, 1, 1, "UWu"},
+        {"mass0:/app", PS2_DRIVER_REQ_JOYSTICK | PS2_DRIVER_REQ_AUDIO, 1, 1, "UWu"},
+        {"mass1:/app", PS2_DRIVER_REQ_MEMCARD, 1, 1, "UWu"},
+        {"mass:/", PS2_DRIVER_REQ_SIO2MAN, 1, 1, "UWu"},
+        {"mass:/", PS2_DRIVER_REQ_AUDIO, 1, 1, "UWu"},
+        {"mass:/app", 0, 1, 0, "UWMWmsu"},
+        {"mass0:/app", 0, 0, 0, "UMWmsu"},
+        {"mx4sio:/", 0, 1, 1, "UMWmsu"},
+        {"mx4sio0:/", 0, 1, 1, "UMWmsu"},
+        {"mx4sio1:/", 0, 1, 1, "UMWmsu"},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char path[sizeof(cases[i].path)];
+        strcpy(path, cases[i].path);
+        call_count = 0;
+        memset(calls, 0, sizeof(calls));
+        usb_ok = cases[i].usb_ok;
+        usb_ready = cases[i].usb_ready;
+        if (ps2_drivers_img_stage_default_for_path(path, cases[i].extra) != PS2_DRIVERS_IMG_OK)
+            return 1;
+
+        bool shared_sio2 = (cases[i].extra & (PS2_DRIVER_REQ_JOYSTICK |
+            PS2_DRIVER_REQ_SIO2MAN | PS2_DRIVER_REQ_MEMCARD)) != 0;
+        bool mx = ps2_boot_init_removable(getBootDeviceID(path), path);
+        ps2_boot_deinit_removable(mx);
+        /* The mock init calls do not consume modules. Only the unused
+         * fallback should have been released, including unshared SIO2MAN. */
+        if (strcmp(calls, cases[i].expected) != 0 ||
+            staged_module_present(PS2_IRX_ID_MX4SIO_BD) != mx ||
+            staged_module_present(PS2_IRX_ID_SIO2MAN) != (mx || shared_sio2) ||
+            !staged_module_present(PS2_IRX_ID_BDM)) {
+            fprintf(stderr, "removable boot failed: %s calls=%s expected=%s\n",
+                    path, calls, cases[i].expected);
+            return 1;
+        }
+        ps2_drivers_img_discard_staged();
+    }
+    ps2_drivers_img_forget_source();
+    puts("USB/MX4SIO boot and fallback tests passed");
+    return 0;
 }
 
 static int check_hdd_dependency_isolation(const char *name)
@@ -299,7 +381,7 @@ int main(int argc, char **argv)
         return 3;
     }
 
-    if (check_boot_helpers() != 0)
+    if (check_boot_helpers() != 0 || check_removable_boot() != 0)
         return 4;
 
     if (ps2_drivers_img_requirements_for_ata_bdm(PS2_DRIVER_REQ_AUDIO) !=

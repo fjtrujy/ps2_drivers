@@ -21,13 +21,14 @@
 #include <libpwroff.h>
 
 #include <ps2_filesystem_driver.h>
+#include "ps2_removable_boot.h"
 
 
 #if F___internal_deinit_ps2_filesystem_driver
 void __internal_deinit_ps2_filesystem_driver(bool deinit_powerOff) {
     deinit_hdd_driver(false);
     deinit_cdfs_driver();
-    init_mx4sio_driver(false);
+    deinit_mx4sio_driver(false);
     deinit_usb_driver(true);
     deinit_memcard_driver(true);
     deinit_fileXio_driver();
@@ -49,6 +50,7 @@ void deinit_ps2_filesystem_driver() {
 #endif
 #if F___internal_deinit_only_boot_ps2_filesystem_driver
 enum BootDeviceIDs __boot_device_id = BOOT_DEVICE_UNKNOWN;
+bool __boot_mx4sio_started;
 
 void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
     switch (__boot_device_id) {
@@ -66,8 +68,7 @@ void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
         case BOOT_DEVICE_MX4SIO:
         case BOOT_DEVICE_MX4SIO0:
         case BOOT_DEVICE_MX4SIO1:
-            deinit_usb_driver(true);
-            deinit_mx4sio_driver(true);
+            ps2_boot_deinit_removable(__boot_mx4sio_started);
             break;
         case BOOT_DEVICE_HDD:
         case BOOT_DEVICE_HDD0: {
@@ -87,9 +88,12 @@ void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
     }
 
     deinit_fileXio_driver();
+    __boot_device_id = BOOT_DEVICE_UNKNOWN;
+    __boot_mx4sio_started = false;
 }
 #else
 extern enum BootDeviceIDs __boot_device_id;
+extern bool __boot_mx4sio_started;
 void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff);
 #endif
 
@@ -141,17 +145,15 @@ static void poweroffHandler(void *arg) {
 }
 
 void init_only_boot_ps2_filesystem_driver() {
-    // get current working directory
     char cwd[FILENAME_MAX];
-    getcwd(cwd, sizeof(cwd));
+    if (getcwd(cwd, sizeof(cwd)) == NULL)
+        cwd[0] = '\0';
 
-    // get current boot device
-    enum BootDeviceIDs boot_device_id = getBootDeviceID(cwd);
-
-    // Only init the boot device
+    __boot_device_id = getBootDeviceID(cwd);
+    __boot_mx4sio_started = false;
     init_fileXio_driver();
 
-    switch (boot_device_id) {
+    switch (__boot_device_id) {
         case BOOT_DEVICE_MC0:
         case BOOT_DEVICE_MC1:
             init_memcard_driver(true);
@@ -166,9 +168,8 @@ void init_only_boot_ps2_filesystem_driver() {
         case BOOT_DEVICE_MX4SIO:
         case BOOT_DEVICE_MX4SIO0:
         case BOOT_DEVICE_MX4SIO1:
-            init_usb_driver(true);
-            init_mx4sio_driver(true);
-            break;
+            __boot_mx4sio_started = ps2_boot_init_removable(__boot_device_id, cwd);
+            return;
         case BOOT_DEVICE_HDD:
         case BOOT_DEVICE_HDD0:
             init_poweroff_driver();
@@ -187,7 +188,8 @@ void init_only_boot_ps2_filesystem_driver() {
             break;
     }
 
-    waitUntilDeviceIsReady(cwd);
+    if (cwd[0])
+        waitUntilDeviceIsReady(cwd);
 }
 #endif
 

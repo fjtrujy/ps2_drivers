@@ -160,6 +160,15 @@ init_audio_driver();
 init_joystick_driver(true);
 ```
 
+For `mass:`, `mass0:` and `mass1:` launches, the boot-only helper starts USB
+first. If the launch directory becomes accessible, it skips MX4SIO so
+periodic SD card probes cannot interrupt controller transfers on SIO2.
+If USB initialization fails or the directory stays unavailable through
+the readiness check, it also starts MX4SIO. This can add a USB timeout to
+MX4SIO launches through a shared `massN:` path. Explicit `mx4sio:` paths
+still start MX4SIO immediately. The external image stages both transports
+before reset and frees unused fallback modules after USB succeeds.
+
 If the application uses `init_ps2_filesystem_driver()` instead, use `ps2_drivers_img_stage_default_for_all_filesystems(additional_requirements)`.
 
 ## Universal storage bootstrap

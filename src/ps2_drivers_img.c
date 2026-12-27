@@ -10,6 +10,7 @@
 
 #include <ps2_drivers_img.h>
 #include <ps2_irx_image_format.h>
+#include <ps2_irx_module.h>
 
 #include "ps2_drivers_img_internal.h"
 #include "ps2_irx_ids.h"
@@ -86,10 +87,8 @@ uint32_t ps2_drivers_img_requirements_for_boot_device(enum BootDeviceIDs boot_de
         case BOOT_DEVICE_MX4SIO:
         case BOOT_DEVICE_MX4SIO0:
         case BOOT_DEVICE_MX4SIO1:
-            /*
-             * Keep this aligned with init_only_boot_ps2_filesystem_driver(),
-             * which currently brings up both removable-storage transports.
-             */
+            /* Stage both before reset. A massN: path alone cannot tell
+             * whether USB will mount or we will need MX4SIO. */
             requirements |= PS2_DRIVER_REQ_USB | PS2_DRIVER_REQ_MX4SIO;
             break;
         case BOOT_DEVICE_HDD:
@@ -313,6 +312,22 @@ static void expand_requirements(
         mark_module(requested, PS2_IRX_ID_BDM);
         mark_module(requested, PS2_IRX_ID_BDMFS_FATFS);
         mark_module(requested, PS2_IRX_ID_CACHEIO);
+    }
+}
+
+/* A skipped MX4SIO probe also leaves its SIO2MAN dependency staged.
+ * Keep that module if another consumer (e.g. PADMAN) still needs it. */
+void ps2_irx_release(const struct ps2_irx_module *module)
+{
+    if (module == NULL)
+        return;
+
+    ps2_drivers_img_release_staged(module->id);
+    if (module->id == PS2_IRX_ID_MX4SIO_BD) {
+        unsigned char needed[IRXIMG_MAX_ENTRIES + 1u] = {0};
+        expand_requirements(g_last_requirements & ~PS2_DRIVER_REQ_MX4SIO, needed);
+        if (!needed[PS2_IRX_ID_SIO2MAN])
+            ps2_drivers_img_release_staged(PS2_IRX_ID_SIO2MAN);
     }
 }
 
