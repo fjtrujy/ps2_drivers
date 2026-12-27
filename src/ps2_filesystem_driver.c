@@ -50,7 +50,7 @@ void deinit_ps2_filesystem_driver() {
 #endif
 #if F___internal_deinit_only_boot_ps2_filesystem_driver
 enum BootDeviceIDs __boot_device_id = BOOT_DEVICE_UNKNOWN;
-bool __boot_mx4sio_started;
+enum ps2_boot_transport __boot_transport;
 
 void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
     switch (__boot_device_id) {
@@ -68,7 +68,7 @@ void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
         case BOOT_DEVICE_MX4SIO:
         case BOOT_DEVICE_MX4SIO0:
         case BOOT_DEVICE_MX4SIO1:
-            ps2_boot_deinit_removable(__boot_mx4sio_started);
+            ps2_boot_deinit_removable(__boot_transport);
             break;
         case BOOT_DEVICE_HDD:
         case BOOT_DEVICE_HDD0: {
@@ -89,11 +89,11 @@ void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
 
     deinit_fileXio_driver();
     __boot_device_id = BOOT_DEVICE_UNKNOWN;
-    __boot_mx4sio_started = false;
+    __boot_transport = PS2_BOOT_UNDETECTED;
 }
 #else
 extern enum BootDeviceIDs __boot_device_id;
-extern bool __boot_mx4sio_started;
+extern enum ps2_boot_transport __boot_transport;
 void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff);
 #endif
 
@@ -150,7 +150,7 @@ void init_only_boot_ps2_filesystem_driver() {
         cwd[0] = '\0';
 
     __boot_device_id = getBootDeviceID(cwd);
-    __boot_mx4sio_started = false;
+    __boot_transport = PS2_BOOT_UNDETECTED;
     init_fileXio_driver();
 
     switch (__boot_device_id) {
@@ -168,7 +168,7 @@ void init_only_boot_ps2_filesystem_driver() {
         case BOOT_DEVICE_MX4SIO:
         case BOOT_DEVICE_MX4SIO0:
         case BOOT_DEVICE_MX4SIO1:
-            __boot_mx4sio_started = ps2_boot_init_removable(__boot_device_id, cwd);
+            __boot_transport = ps2_boot_init_removable(__boot_device_id, cwd);
             return;
         case BOOT_DEVICE_HDD:
         case BOOT_DEVICE_HDD0:
@@ -212,6 +212,6 @@ bool ps2_wait_for_path(const char *path, int attempts) {
 }
 
 bool waitUntilDeviceIsReady(char *path) {
-    return ps2_wait_for_path(path, 500);
+    return ps2_wait_for_path(path, PS2_MOUNT_ATTEMPTS);
 }
 #endif

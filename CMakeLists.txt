@@ -343,6 +343,7 @@ add_custom_command(
     COMMAND ${PS2_DRIVERS_HOST_C_COMPILER}
         -std=c99
         -D_POSIX_C_SOURCE=200112L
+        -DPS2_IRXIMG_STAGE_TEST
         -O2
         -Wall
         -Wextra
@@ -359,6 +360,7 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/src/ps2_boot_device.c"
         "${CMAKE_SOURCE_DIR}/src/ps2_drivers_img_internal.h"
         "${CMAKE_SOURCE_DIR}/src/ps2_removable_boot.h"
+        "${CMAKE_SOURCE_DIR}/src/ps2_boot_transport.h"
         "${CMAKE_SOURCE_DIR}/include/ps2_irx_module.h"
         "${CMAKE_SOURCE_DIR}/tools/ps2_irximg_stage_test.c"
         "${CMAKE_SOURCE_DIR}/include/ps2_boot_device.h"

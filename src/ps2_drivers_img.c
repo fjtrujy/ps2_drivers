@@ -1,6 +1,12 @@
 #include <limits.h>
 #ifdef __PS2__
 #include <malloc.h>
+#include <errno.h>
+#define NEWLIB_PORT_AWARE 1
+#include <fileXio.h>
+#include <ps2sdkapi.h>
+#include <sifrpc.h>
+#include <usbhdfsd-common.h>
 #endif
 #include <stdint.h>
 #include <stdio.h>
@@ -14,6 +20,7 @@
 
 #include "ps2_drivers_img_internal.h"
 #include "ps2_irx_ids.h"
+#include "ps2_boot_transport.h"
 
 #define PS2_DRIVER_REQ_KNOWN_MASK ((1u << 22) - 1u)
 
@@ -37,6 +44,74 @@ static size_t g_staged_count;
 static size_t g_staged_bytes;
 static char *g_image_path;
 static uint32_t g_last_requirements;
+static enum BootDeviceIDs g_source_device = BOOT_DEVICE_UNKNOWN;
+static enum BootDeviceIDs g_staged_device = BOOT_DEVICE_UNKNOWN;
+static enum ps2_boot_transport g_transport;
+static uint32_t g_entry_table_crc;
+static uint32_t g_image_size;
+
+enum ps2_boot_transport ps2_staged_transport(enum BootDeviceIDs device)
+{
+    return device == g_staged_device ? g_transport : PS2_BOOT_UNDETECTED;
+}
+
+#ifdef PS2_IRXIMG_STAGE_TEST
+char *stage_test_getcwd(char *buf, size_t size);
+#define boot_getcwd stage_test_getcwd
+int image_driver_name(FILE *file, char *name, unsigned int size);
+#else
+#define boot_getcwd getcwd
+static int image_driver_name(FILE *file, char *name, unsigned int size)
+{
+    int fd = fileno(file);
+    if (fd < 0)
+        return -1;
+
+    int result = _ps2sdk_ioctl2(fd, USBMASS_IOCTL_GET_DRIVERNAME, NULL, 0, name, size);
+    if (result != -ENOSYS)
+        return result;
+
+    /* A launcher may leave a fileXio server but libc still uses fio.
+     * Check once before fileXioInit, which otherwise waits indefinitely. */
+    SifRpcClientData_t client = {0};
+    int iop_fd = ps2sdk_get_iop_fd(fd);
+    if (iop_fd < 0 || sceSifBindRpc(&client, FILEXIO_IRX, 0) < 0 || !client.server)
+        return -1;
+
+    /* Request the packed name directly, without changing libc's file
+     * backend or installing an RPC client across the upcoming IOP reset. */
+    struct fxio_ioctl2_packet packet __attribute__((aligned(64))) = {0};
+    int reply[16] __attribute__((aligned(64))) = {0};
+    packet.fd = iop_fd;
+    packet.cmd = USBMASS_IOCTL_GET_DRIVERNAME;
+    if (sceSifCallRpc(&client, FILEXIO_IOCTL2, 0, &packet, sizeof(packet),
+                      reply, sizeof(int), NULL, NULL) < 0)
+        return -1;
+    return reply[0];
+}
+#endif
+
+static enum ps2_boot_transport detect_transport(FILE *file, enum BootDeviceIDs device)
+{
+    char name[16] = {0};
+    if (device != BOOT_DEVICE_MASS && device != BOOT_DEVICE_MASS0 &&
+        device != BOOT_DEVICE_MASS1)
+        return PS2_BOOT_UNDETECTED;
+
+    int result = image_driver_name(file, name, sizeof(name));
+    if (result < 0)
+        return PS2_BOOT_UNDETECTED;
+    /* Older BDM versions only return the first four bytes as an integer. */
+    if (!name[0])
+        memcpy(name, &result, sizeof(result));
+    name[sizeof(name) - 1] = 0;
+    if (strcmp(name, "usb") == 0)
+        return PS2_BOOT_USB;
+    /* MX4SIO's block device name is sdc, its path alias is mx4sio. */
+    if (strcmp(name, "sdc") == 0 || strcmp(name, "mx4sio") == 0)
+        return PS2_BOOT_MX4SIO;
+    return PS2_BOOT_UNDETECTED;
+}
 
 const char *ps2_drivers_img_error_string(int error)
 {
@@ -87,8 +162,8 @@ uint32_t ps2_drivers_img_requirements_for_boot_device(enum BootDeviceIDs boot_de
         case BOOT_DEVICE_MX4SIO:
         case BOOT_DEVICE_MX4SIO0:
         case BOOT_DEVICE_MX4SIO1:
-            /* Stage both before reset. A massN: path alone cannot tell
-             * whether USB will mount or we will need MX4SIO. */
+            /* Path-only callers need both. Current-boot staging can refine
+             * this set using the open image before IOP reset. */
             requirements |= PS2_DRIVER_REQ_USB | PS2_DRIVER_REQ_MX4SIO;
             break;
         case BOOT_DEVICE_HDD:
@@ -138,7 +213,7 @@ int ps2_drivers_img_requirements_for_current_boot(
         (additional_requirements & ~PS2_DRIVER_REQ_KNOWN_MASK) != 0u)
         return PS2_DRIVERS_IMG_ERR_ARGUMENT;
 
-    if (getcwd(cwd, sizeof(cwd)) == NULL)
+    if (boot_getcwd(cwd, sizeof(cwd)) == NULL)
         return PS2_DRIVERS_IMG_ERR_CWD;
 
     return ps2_drivers_img_requirements_for_path(
@@ -435,6 +510,39 @@ static int parse_image_entries(
     return PS2_DRIVERS_IMG_OK;
 }
 
+/* A directory alone may exist on multiple volumes. Only follow a
+ * renumbered default image with the same module table (including CRCs). */
+bool ps2_try_renumbered_boot(const char *cwd)
+{
+    char path[FILENAME_MAX];
+    if (ps2_staged_transport(BOOT_DEVICE_MASS1) == PS2_BOOT_UNDETECTED || !g_image_path ||
+        strcmp(g_image_path, PS2_DRIVERS_IMG_DEFAULT_PATH) ||
+        getBootDeviceID(cwd) != BOOT_DEVICE_MASS1)
+        return false;
+
+    size_t len = strlen(cwd);
+    if (len + 1 + sizeof(PS2_DRIVERS_IMG_DEFAULT_PATH) > sizeof(path))
+        return false;
+    memcpy(path, cwd, len);
+    path[4] = '0';
+    if (path[len - 1] != '/')
+        path[len++] = '/';
+    strcpy(path + len, PS2_DRIVERS_IMG_DEFAULT_PATH);
+
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return false;
+    struct ps2_irx_image_entry *entries = NULL;
+    uint32_t count = 0;
+    int result = parse_image_entries(file, g_image_size, &entries, &count);
+    fclose(file);
+    bool match = result == PS2_DRIVERS_IMG_OK &&
+        crc32_bytes((const unsigned char *)entries, count * sizeof(*entries)) == g_entry_table_crc;
+    free(entries);
+    path[len] = 0;
+    return match && chdir(path) == 0;
+}
+
 static const struct ps2_irx_image_entry *find_entry(
     const struct ps2_irx_image_entry *entries,
     uint32_t entry_count,
@@ -465,7 +573,8 @@ static void free_staged_array(
     free(modules);
 }
 
-static int stage_from_path(const char *image_path, uint32_t driver_requirements)
+static int stage_from_path(const char *image_path, uint32_t driver_requirements,
+                           enum BootDeviceIDs device)
 {
     unsigned char requested[IRXIMG_MAX_ENTRIES + 1u] = {0};
     struct ps2_irx_image_entry *entries = NULL;
@@ -490,19 +599,25 @@ static int stage_from_path(const char *image_path, uint32_t driver_requirements)
     if (g_staged_modules != NULL || g_staged_count != 0u)
         return PS2_DRIVERS_IMG_ERR_ALREADY_STAGED;
 
-    expand_requirements(driver_requirements, requested);
+    file = fopen(image_path, "rb");
+    if (file == NULL)
+        return PS2_DRIVERS_IMG_ERR_OPEN;
 
+    enum ps2_boot_transport transport = detect_transport(file, device);
+    if (transport == PS2_BOOT_USB)
+        driver_requirements &= ~PS2_DRIVER_REQ_MX4SIO;
+    else if (transport == PS2_BOOT_MX4SIO)
+        driver_requirements &= ~PS2_DRIVER_REQ_USB;
+
+    expand_requirements(driver_requirements, requested);
     for (id = 1u; id <= IRXIMG_MAX_ENTRIES; ++id) {
         if (requested[id])
             ++requested_count;
     }
-
-    if (requested_count == 0u)
+    if (requested_count == 0u) {
+        fclose(file);
         return PS2_DRIVERS_IMG_ERR_ARGUMENT;
-
-    file = fopen(image_path, "rb");
-    if (file == NULL)
-        return PS2_DRIVERS_IMG_ERR_OPEN;
+    }
 
     if (fseek(file, 0, SEEK_END) != 0) {
         fclose(file);
@@ -569,9 +684,15 @@ static int stage_from_path(const char *image_path, uint32_t driver_requirements)
         ++staged_index;
     }
 
+    if (device == BOOT_DEVICE_MASS1)
+        g_entry_table_crc = crc32_bytes((const unsigned char *)entries, entry_count * sizeof(*entries));
+    g_image_size = file_size;
     free(entries);
     fclose(file);
 
+    g_transport = transport;
+    g_source_device = device;
+    g_staged_device = device;
     g_staged_modules = staged;
     g_staged_capacity = requested_count;
     g_staged_count = requested_count;
@@ -585,7 +706,8 @@ fail:
     return result;
 }
 
-int ps2_drivers_img_stage(const char *image_path, uint32_t driver_requirements)
+static int stage_image(const char *image_path, uint32_t driver_requirements,
+                       enum BootDeviceIDs device)
 {
     char *image_path_copy;
     size_t image_path_size;
@@ -606,7 +728,7 @@ int ps2_drivers_img_stage(const char *image_path, uint32_t driver_requirements)
 
     memcpy(image_path_copy, image_path, image_path_size);
 
-    result = stage_from_path(image_path, driver_requirements);
+    result = stage_from_path(image_path, driver_requirements, device);
     if (result != PS2_DRIVERS_IMG_OK) {
         free(image_path_copy);
         return result;
@@ -616,6 +738,11 @@ int ps2_drivers_img_stage(const char *image_path, uint32_t driver_requirements)
     g_image_path = image_path_copy;
     g_last_requirements = driver_requirements;
     return PS2_DRIVERS_IMG_OK;
+}
+
+int ps2_drivers_img_stage(const char *image_path, uint32_t driver_requirements)
+{
+    return stage_image(image_path, driver_requirements, BOOT_DEVICE_UNKNOWN);
 }
 
 int ps2_drivers_img_stage_default(uint32_t driver_requirements)
@@ -663,16 +790,21 @@ int ps2_drivers_img_stage_for_current_boot(
     const char *image_path,
     uint32_t additional_requirements)
 {
-    uint32_t requirements;
-    int result;
+    char cwd[FILENAME_MAX];
+    if (!image_path || (additional_requirements & ~PS2_DRIVER_REQ_KNOWN_MASK))
+        return PS2_DRIVERS_IMG_ERR_ARGUMENT;
+    if (!boot_getcwd(cwd, sizeof(cwd)))
+        return PS2_DRIVERS_IMG_ERR_CWD;
 
-    result = ps2_drivers_img_requirements_for_current_boot(
-        additional_requirements,
-        &requirements);
-    if (result != PS2_DRIVERS_IMG_OK)
-        return result;
-
-    return ps2_drivers_img_stage(image_path, requirements);
+    enum BootDeviceIDs device = getBootDeviceID(cwd);
+    uint32_t requirements = ps2_drivers_img_requirements_for_boot_device(device) |
+                            additional_requirements;
+    /* Only infer the boot volume from an image on that same volume. Never
+     * prune an explicitly requested transport. */
+    if ((strchr(image_path, ':') && getBootDeviceID(image_path) != device) ||
+        (additional_requirements & (PS2_DRIVER_REQ_USB | PS2_DRIVER_REQ_MX4SIO)))
+        device = BOOT_DEVICE_UNKNOWN;
+    return stage_image(image_path, requirements, device);
 }
 
 int ps2_drivers_img_stage_for_all_filesystems(
@@ -746,7 +878,8 @@ int ps2_drivers_img_restage(uint32_t driver_requirements)
         return PS2_DRIVERS_IMG_ERR_NO_SOURCE;
 
     {
-        int result = stage_from_path(g_image_path, driver_requirements);
+        int result = stage_from_path(g_image_path, driver_requirements,
+            driver_requirements == g_last_requirements ? g_source_device : BOOT_DEVICE_UNKNOWN);
 
         if (result == PS2_DRIVERS_IMG_OK)
             g_last_requirements = driver_requirements;
@@ -766,6 +899,7 @@ void ps2_drivers_img_discard_staged(void)
 {
     free_staged_array(g_staged_modules, g_staged_capacity);
     g_staged_modules = NULL;
+    g_transport = PS2_BOOT_UNDETECTED;
     g_staged_capacity = 0u;
     g_staged_count = 0u;
     g_staged_bytes = 0u;
@@ -776,6 +910,7 @@ void ps2_drivers_img_forget_source(void)
     free(g_image_path);
     g_image_path = NULL;
     g_last_requirements = 0u;
+    g_source_device = BOOT_DEVICE_UNKNOWN;
 }
 
 size_t ps2_drivers_img_staged_bytes(void)
