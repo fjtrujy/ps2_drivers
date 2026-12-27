@@ -160,6 +160,19 @@ init_audio_driver();
 init_joystick_driver(true);
 ```
 
+For `mass:`, `mass0:` and `mass1:`, current-boot image staging queries
+`USBMASS_IOCTL_GET_DRIVERNAME` on the open IRX image before resetting the IOP.
+When BDM identifies USB (`usb`) or MX4SIO (`sdc`), the boot-only helper starts
+just that provider with the normal 500 mount attempts. This keeps periodic
+MX4SIO probes off SIO2 during USB launches, including slow USB mounts.
+If `mass1:` moves to `mass0:`, the default image's module table must match
+before the library changes the working directory.
+
+Embedded builds, unsupported launchers and ambiguous paths retain the
+fallback. USB gets 50 initial checks on shared paths before MX4SIO starts.
+A slow USB mount can still activate MX4SIO in this case. Explicit `mx4sio:`
+paths skip this probe. Full filesystem initialization remains unchanged.
+
 If the application uses `init_ps2_filesystem_driver()` instead, use `ps2_drivers_img_stage_default_for_all_filesystems(additional_requirements)`.
 
 ## Universal storage bootstrap

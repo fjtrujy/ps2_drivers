@@ -1,5 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <string.h>
 
 #include <ps2_boot_device.h>
@@ -8,6 +10,7 @@
 
 #include "ps2_drivers_img_internal.h"
 #include "ps2_irx_ids.h"
+#include "ps2_removable_boot.h"
 
 struct stage_case {
     const char *name;
@@ -36,6 +39,205 @@ static int staged_module_present(uint32_t id)
 
     return ps2_drivers_img_get_staged(id, &data, &size) == 0 &&
            data != NULL && size != 0u;
+}
+
+/* Run the boot policy with simulated transport readiness and real staged
+ * modules. U = USB, M = MX4SIO, P = USB probe, W = full wait. Lowercase marks teardown (s = SIO2MAN). */
+const struct ps2_irx_module ps2_irx_mx4sio_bd = {PS2_IRX_ID_MX4SIO_BD, NULL, NULL};
+static char calls[16];
+static unsigned call_count;
+static int usb_ok, usb_ready;
+
+enum USB_INIT_STATUS init_usb_driver(bool dependencies)
+{
+    calls[call_count++] = dependencies ? 'U' : '?';
+    return usb_ok ? USB_INIT_STATUS_IRX_OK : USB_INIT_STATUS_USBMASS_BD_IRX_ERROR;
+}
+
+bool ps2_wait_for_path(const char *path, int attempts)
+{
+    (void)path;
+    if (attempts == 1) {
+        calls[call_count++] = 'W';
+        return true;
+    }
+    calls[call_count++] = attempts == 50 ? 'P' : '?';
+    return usb_ready;
+}
+
+bool waitUntilDeviceIsReady(char *path)
+{
+    (void)path;
+    calls[call_count++] = 'W';
+    return usb_ready || strchr(calls, 'M') != NULL;
+}
+
+enum MX4SIO_INIT_STATUS init_mx4sio_driver(bool dependencies)
+{
+    calls[call_count++] = dependencies ? 'M' : '?';
+    return MX4SIO_INIT_STATUS_OK;
+}
+
+void deinit_mx4sio_driver(bool dependencies) { calls[call_count++] = dependencies ? 'X' : 'm'; }
+void deinit_sio2man_driver(void) { calls[call_count++] = 's'; }
+void deinit_usb_driver(bool dependencies) { calls[call_count++] = dependencies ? 'u' : '?'; }
+
+static const char *test_cwd = "/";
+static const char *driver_name;
+static int packed_name;
+
+char *stage_test_getcwd(char *buf, size_t size)
+{
+    if (strlen(test_cwd) >= size)
+        return NULL;
+    return strcpy(buf, test_cwd);
+}
+
+int image_driver_name(FILE *file, char *name, unsigned int size)
+{
+    if (!file || !driver_name)
+        return -1;
+    if (packed_name) {
+        int result = 0;
+        memcpy(&result, driver_name, sizeof(result));
+        return result;
+    }
+    snprintf(name, size, "%s", driver_name);
+    return 0;
+}
+
+/* Emulate a second mass volume becoming the first after the IOP reset.
+ * A directory with an unrelated image must not change the working path. */
+static int check_renumbered_boot(void)
+{
+    char dir[] = "renumber-XXXXXX";
+    if (!mkdtemp(dir) || chdir(dir) || mkdir("mass0:", 0700))
+        return 1;
+    const char *image = "mass0:/" PS2_DRIVERS_IMG_DEFAULT_PATH;
+    FILE *invalid = fopen(image, "wb");
+    if (!invalid || fclose(invalid) || ps2_try_renumbered_boot("mass1:/") ||
+        unlink(image) || symlink("../../" PS2_DRIVERS_IMG_DEFAULT_PATH, image) ||
+        !ps2_try_renumbered_boot("mass1:/") || access(PS2_DRIVERS_IMG_DEFAULT_PATH, R_OK))
+        return 1;
+    if (chdir("..") || unlink(image) || rmdir("mass0:") || chdir("..") || rmdir(dir))
+        return 1;
+    puts("Renumbered mass1: image selection passed");
+    return 0;
+}
+
+static int check_detected_boot(void)
+{
+    static const struct {
+        char path[32];
+        const char *driver;
+        int packed;
+        uint32_t extra;
+        const char *calls;
+    } cases[] = {
+        {"mass:/app", "usb", 0, 0, "UWu"},
+        {"mass0:/", "usb", 1, PS2_DRIVER_REQ_JOYSTICK, "UWu"},
+        {"mass1:/app", "sdc", 0, 0, "MWX"},
+        {"mass:/app", "sdc", 1, PS2_DRIVER_REQ_USBD, "MWX"},
+        {"mass0:/", "mx4sio", 0, 0, "MWX"},
+        {"mass:/", "unknown", 0, 0, "UPMWmsu"},
+        {"mass:/", NULL, 0, 0, "UPMWmsu"},
+        {"mass:/", "usb", 0, PS2_DRIVER_REQ_MX4SIO, "UPMWmsu"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char path[32];
+        test_cwd = strcpy(path, cases[i].path);
+        driver_name = cases[i].driver;
+        packed_name = cases[i].packed;
+        usb_ok = 1;
+        usb_ready = 0;
+        call_count = 0;
+        memset(calls, 0, sizeof(calls));
+        if (ps2_drivers_img_stage_default_for_current_boot(cases[i].extra))
+            return 1;
+        bool usb = strchr(cases[i].calls, 'U') != NULL;
+        bool mx = strchr(cases[i].calls, 'M') != NULL;
+        enum BootDeviceIDs device = getBootDeviceID(path);
+        enum ps2_boot_transport started = ps2_boot_init_removable(device, path);
+        ps2_boot_deinit_removable(started);
+        if (strcmp(calls, cases[i].calls) ||
+            staged_module_present(PS2_IRX_ID_USBMASS_BD) != usb ||
+            staged_module_present(PS2_IRX_ID_MX4SIO_BD) != mx ||
+            staged_module_present(PS2_IRX_ID_USBD) != (usb || (cases[i].extra & PS2_DRIVER_REQ_USBD)) ||
+            staged_module_present(PS2_IRX_ID_SIO2MAN) != (mx || (cases[i].extra & PS2_DRIVER_REQ_JOYSTICK))) {
+            fprintf(stderr, "transport case %zu: got %s expected %s\n", i, calls, cases[i].calls);
+            return 1;
+        }
+        if (device == BOOT_DEVICE_MASS1 && check_renumbered_boot())
+            return 1;
+        ps2_drivers_img_discard_staged();
+        if (ps2_staged_transport(device) != PS2_BOOT_UNDETECTED)
+            return 1;
+        if (device == BOOT_DEVICE_MASS1) {
+            driver_name = "usb";
+            if (ps2_drivers_img_restage_last() ||
+                ps2_staged_transport(device) != PS2_BOOT_USB ||
+                staged_module_present(PS2_IRX_ID_MX4SIO_BD))
+                return 1;
+            ps2_drivers_img_discard_staged();
+        }
+    }
+    ps2_drivers_img_forget_source();
+    test_cwd = "/";
+    driver_name = NULL;
+    puts("Pre-reset USB/MX4SIO transport detection tests passed");
+    return 0;
+}
+
+static int check_removable_boot(void)
+{
+    static const struct {
+        char path[32];
+        uint32_t extra;
+        int usb_ok, usb_ready;
+        const char *expected;
+    } cases[] = {
+        {"mass:/", 0, 1, 1, "UPu"},
+        {"mass0:/app", PS2_DRIVER_REQ_JOYSTICK | PS2_DRIVER_REQ_AUDIO, 1, 1, "UPu"},
+        {"mass1:/app", PS2_DRIVER_REQ_MEMCARD, 1, 1, "UPu"},
+        {"mass:/", PS2_DRIVER_REQ_SIO2MAN, 1, 1, "UPu"},
+        {"mass:/", PS2_DRIVER_REQ_AUDIO, 1, 1, "UPu"},
+        {"mass:/app", 0, 1, 0, "UPMWmsu"},
+        {"mass0:/app", 0, 0, 0, "UMWmsu"},
+        {"mx4sio:/", 0, 1, 1, "UMWmsu"},
+        {"mx4sio0:/", 0, 1, 1, "UMWmsu"},
+        {"mx4sio1:/", 0, 1, 1, "UMWmsu"},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char path[sizeof(cases[i].path)];
+        strcpy(path, cases[i].path);
+        call_count = 0;
+        memset(calls, 0, sizeof(calls));
+        usb_ok = cases[i].usb_ok;
+        usb_ready = cases[i].usb_ready;
+        if (ps2_drivers_img_stage_default_for_path(path, cases[i].extra) != PS2_DRIVERS_IMG_OK)
+            return 1;
+
+        bool shared_sio2 = (cases[i].extra & (PS2_DRIVER_REQ_JOYSTICK |
+            PS2_DRIVER_REQ_SIO2MAN | PS2_DRIVER_REQ_MEMCARD)) != 0;
+        enum ps2_boot_transport started = ps2_boot_init_removable(getBootDeviceID(path), path);
+        ps2_boot_deinit_removable(started);
+        bool mx = started == PS2_BOOT_BOTH;
+        /* The mock init calls do not consume modules. Only the unused
+         * fallback should have been released, including unshared SIO2MAN. */
+        if (strcmp(calls, cases[i].expected) != 0 ||
+            staged_module_present(PS2_IRX_ID_MX4SIO_BD) != mx ||
+            staged_module_present(PS2_IRX_ID_SIO2MAN) != (mx || shared_sio2) ||
+            !staged_module_present(PS2_IRX_ID_BDM)) {
+            fprintf(stderr, "removable boot failed: %s calls=%s expected=%s\n",
+                    path, calls, cases[i].expected);
+            return 1;
+        }
+        ps2_drivers_img_discard_staged();
+    }
+    ps2_drivers_img_forget_source();
+    puts("USB/MX4SIO boot and fallback tests passed");
+    return 0;
 }
 
 static int check_hdd_dependency_isolation(const char *name)
@@ -299,7 +501,7 @@ int main(int argc, char **argv)
         return 3;
     }
 
-    if (check_boot_helpers() != 0)
+    if (check_boot_helpers() != 0 || check_removable_boot() != 0 || check_detected_boot() != 0)
         return 4;
 
     if (ps2_drivers_img_requirements_for_ata_bdm(PS2_DRIVER_REQ_AUDIO) !=
