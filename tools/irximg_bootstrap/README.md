@@ -1,7 +1,7 @@
 # Universal external-IRX bootstrap
 
 Build **one** `ps2_drivers_irximg_bootstrap.elf` and distribute it as
-`BOOT.ELF` on USB, MX4SIO, HDD APA/PFS and ATA/BDM FAT/exFAT storage.
+`BOOT.ELF` on USB, MX4SIO, MMCE, HDD APA/PFS and ATA/BDM FAT/exFAT storage.
 No other storage-specific bootstrap target is required.
 
 Install alongside the application's executable, `elf_path.ini` (first line
@@ -12,6 +12,9 @@ all the transports into IOP simultaneously.
 
 ## Behavior
 
+- **MMCE:** Use the absolute wLE `BOOT.ELF` path or the startup directory.
+  Restore MMCEMAN after resetting the IOP and resolve relative targets on
+  the original MMCE unit. An explicit target takes precedence over `elf_path.ini`.
 - **APA/PFS HDD:** wLaunchELF forwards a qualified
   `hdd0:<partition>:pfs:/.../BOOT.ELF` path. The bootstrap recovers the
   original PFS directory even when newlib's initial cwd is malformed,

@@ -43,6 +43,18 @@ int main(void)
     char directory[128];
     char mass_directory[128];
 
+    const char *const mmce[] = {"mmce2:/APPS/BOOT.ELF", "-r", "APP.ELF"};
+    CHECK(ps2_irximg_boot_kind(3, mmce, "") == PS2_IRXIMG_BOOT_MMCE);
+    CHECK(ps2_irximg_target_index(3, mmce) == 2);
+    CHECK(ps2_irximg_mmce_launch_directory(3, mmce, "host:/", directory, sizeof(directory)) == 0);
+    CHECK(strcmp(directory, "mmce2:/APPS/") == 0);
+    CHECK(ps2_irximg_mmce_launch_directory(3, mmce, "", directory, 4) < 0);
+    CHECK(ps2_irximg_boot_kind(0, NULL, "mmce:/") == PS2_IRXIMG_BOOT_MMCE);
+    CHECK(ps2_irximg_boot_kind(0, NULL, "mmce0:/") == PS2_IRXIMG_BOOT_MMCE);
+    CHECK(ps2_irximg_boot_kind(0, NULL, "mmce1:/") == PS2_IRXIMG_BOOT_MMCE);
+    CHECK(!ps2_irximg_is_mmce("mmce2:bad"));
+    CHECK(!ps2_irximg_is_mmce("mmce10:/"));
+
     CHECK(ps2_irximg_boot_kind(3, wle_hdd, "hdd0:__common:pfs:PS2DRIVERS") ==
           PS2_IRXIMG_BOOT_HDD);
     CHECK(ps2_irximg_boot_kind(4, wle_explicit, "pfs0:/PS2DRIVERS/") ==

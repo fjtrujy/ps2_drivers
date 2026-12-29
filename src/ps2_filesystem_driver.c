@@ -28,6 +28,7 @@
 void __internal_deinit_ps2_filesystem_driver(bool deinit_powerOff) {
     deinit_hdd_driver(false);
     deinit_cdfs_driver();
+    deinit_mmce_driver(false);
     deinit_mx4sio_driver(false);
     deinit_usb_driver(true);
     deinit_memcard_driver(true);
@@ -57,6 +58,13 @@ void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
         case BOOT_DEVICE_MC0:
         case BOOT_DEVICE_MC1:
             deinit_memcard_driver(true);
+            break;
+        case BOOT_DEVICE_MMCE:
+        case BOOT_DEVICE_MMCE0:
+        case BOOT_DEVICE_MMCE1:
+        case BOOT_DEVICE_MMCE2:
+            deinit_mmce_driver(false);
+            deinit_sio2man_driver();
             break;
         case BOOT_DEVICE_CDROM:
         case BOOT_DEVICE_CDFS:
@@ -126,6 +134,7 @@ void init_ps2_filesystem_driver() {
     init_memcard_driver(true);
     init_usb_driver(true);
     init_mx4sio_driver(false);
+    init_mmce_driver(false);
     init_cdfs_driver();
     init_dev9_driver();
     init_hdd_driver(false, true);
@@ -157,6 +166,13 @@ void init_only_boot_ps2_filesystem_driver() {
         case BOOT_DEVICE_MC0:
         case BOOT_DEVICE_MC1:
             init_memcard_driver(true);
+            break;
+        case BOOT_DEVICE_MMCE:
+        case BOOT_DEVICE_MMCE0:
+        case BOOT_DEVICE_MMCE1:
+        case BOOT_DEVICE_MMCE2:
+            if (init_sio2man_driver() < 0 || init_mmce_driver(false) < 0)
+                return;
             break;
         case BOOT_DEVICE_CDROM:
         case BOOT_DEVICE_CDFS:

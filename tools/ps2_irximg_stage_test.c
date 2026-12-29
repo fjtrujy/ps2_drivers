@@ -1,3 +1,7 @@
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -240,11 +244,20 @@ static int check_removable_boot(void)
     return 0;
 }
 
-static int check_hdd_dependency_isolation(const char *name)
+static int check_storage_dependency_isolation(const char *name)
 {
     int is_hdd = strcmp(name, "hdd") == 0 || strcmp(name, "hdd-app") == 0;
     int is_all = strcmp(name, "filesystem") == 0;
     int is_ata = strcmp(name, "ata-bdm") == 0 || strcmp(name, "ata-bdm-app") == 0;
+
+    if (strcmp(name, "mmce") == 0 &&
+        (!staged_module_present(PS2_IRX_ID_MMCEMAN) ||
+         !staged_module_present(PS2_IRX_ID_SIO2MAN) ||
+         !staged_module_present(PS2_IRX_ID_IOMANX) ||
+         !staged_module_present(PS2_IRX_ID_FILEXIO))) {
+        fprintf(stderr, "MMCE staging lost required modules\n");
+        return 1;
+    }
 
     if (is_hdd &&
         (staged_module_present(PS2_IRX_ID_BDM) ||
@@ -278,6 +291,15 @@ static int check_hdd_dependency_isolation(const char *name)
 static int check_boot_helpers(void)
 {
     static const struct boot_case cases[] = {
+        {"mmce:/apps/test.elf", BOOT_DEVICE_MMCE,
+         PS2_DRIVER_REQ_FILEXIO | PS2_DRIVER_REQ_MMCE},
+        {"mmce0:/apps/test.elf", BOOT_DEVICE_MMCE0,
+         PS2_DRIVER_REQ_FILEXIO | PS2_DRIVER_REQ_MMCE},
+        {"mmce1:/apps/test.elf", BOOT_DEVICE_MMCE1,
+         PS2_DRIVER_REQ_FILEXIO | PS2_DRIVER_REQ_MMCE},
+        {"mmce2:/apps/test.elf", BOOT_DEVICE_MMCE2,
+         PS2_DRIVER_REQ_FILEXIO | PS2_DRIVER_REQ_MMCE},
+        {"mmce10:/bad", BOOT_DEVICE_UNKNOWN, PS2_DRIVER_REQ_FILEXIO},
         {"mc0:/apps/test.elf", BOOT_DEVICE_MC0,
          PS2_DRIVER_REQ_FILEXIO | PS2_DRIVER_REQ_MEMCARD},
         {"mc1:/apps/test.elf", BOOT_DEVICE_MC1,
@@ -437,7 +459,7 @@ static int check_convenience_staging(void)
     result = ps2_drivers_img_stage_default_for_all_filesystems(
         PS2_DRIVER_REQ_AUDIO);
     if (result != PS2_DRIVERS_IMG_OK ||
-        ps2_drivers_img_staged_modules() != 18u) {
+        ps2_drivers_img_staged_modules() != 19u) {
         fprintf(stderr,
                 "default all-filesystems staging failed: result=%d modules=%zu\n",
                 result,
@@ -485,7 +507,8 @@ int main(int argc, char **argv)
         {"eeip", PS2_DRIVER_REQ_EEIP, 3u},
         {"iopip", PS2_DRIVER_REQ_IOPIP, 5u},
         {"cacheio", PS2_DRIVER_REQ_CACHEIO, 5u},
-        {"filesystem", PS2_DRIVER_REQ_FILESYSTEM_ALL, 16u},
+        {"mmce", PS2_DRIVER_REQ_MMCE, 4u},
+        {"filesystem", PS2_DRIVER_REQ_FILESYSTEM_ALL, 17u},
     };
     size_t i;
 
@@ -540,7 +563,7 @@ int main(int argc, char **argv)
             return 40 + (int)i;
         }
 
-        if (check_hdd_dependency_isolation(cases[i].name) != 0)
+        if (check_storage_dependency_isolation(cases[i].name) != 0)
             return 60 + (int)i;
 
         if (ps2_drivers_img_stage(argv[1], cases[i].requirements) !=

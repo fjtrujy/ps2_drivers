@@ -25,6 +25,7 @@
 #include <ps2_dev9_driver.h>
 #include <ps2_fileXio_driver.h>
 #include <ps2_hdd_launch.h>
+#include <ps2_mmce_driver.h>
 #include <ps2_mx4sio_driver.h>
 #include <ps2_usb_driver.h>
 
@@ -43,7 +44,7 @@ int __wrap_stat(const char *path, struct stat *buffer)
 
     if (strncmp(path, "pfs:", 4) != 0 &&
         strncmp(path, "pfs0:", 5) != 0 &&
-        strncmp(path, "mass", 4) != 0)
+        strncmp(path, "mass", 4) != 0 && !ps2_irximg_is_mmce(path))
         return __real_stat(path, buffer);
     if (fileXioGetStat(path, &stat_result) < 0) {
         errno = ENOENT;
@@ -291,7 +292,7 @@ static int resolve_target(const char *cwd, const char *target,
 int main(int argc, char **argv)
 {
     char cwd[FILENAME_MAX];
-    char ata_directory[FILENAME_MAX];
+    char launch_directory[FILENAME_MAX];
     char target_path[PATH_MAX];
     char expected_target[PATH_MAX] = {0};
     char resolved[PATH_MAX];
@@ -323,18 +324,27 @@ int main(int argc, char **argv)
         if (ps2_hdd_launch_restore(&hdd) != PS2_HDD_LAUNCH_OK)
             return -EIO;
         snprintf(cwd, sizeof(cwd), "%s", hdd.directory);
+    } else if (kind == PS2_IRXIMG_BOOT_MMCE) {
+        if (ps2_irximg_mmce_launch_directory(argc, (const char *const *)argv,
+                cwd, launch_directory, sizeof(launch_directory)) < 0)
+            return -EINVAL;
+        /* wLE can reset the IOP before handing off BOOT.ELF. */
+        reset_iop();
+        if (init_mmce_driver(true) < 0)
+            return -EIO;
+        strcpy(cwd, launch_directory);
     } else if (kind == PS2_IRXIMG_BOOT_ATA) {
         init_scr();
         if (ps2_irximg_ata_launch_directory(
                 argc, (const char *const *)argv, cwd,
-                ata_directory, sizeof(ata_directory)) < 0) {
+                launch_directory, sizeof(launch_directory)) < 0) {
             scr_printf("[irximg-bootstrap] invalid R3Z ATA launch path\n");
             return -EINVAL;
         }
         /* R3Z may reset the IOP before entering us. The stale ataN:
          * fileXio RPC client can block indefinitely on even a failed open.
          * Do not touch the old filesystem until our ATA driver is restored. */
-        status = restore_r3z_ata(ata_directory, expected_target,
+        status = restore_r3z_ata(launch_directory, expected_target,
                 cwd, sizeof(cwd), target_path, sizeof(target_path));
         if (status < 0) {
             printf("[irximg-bootstrap] R3Z ATA restore failed (%d)\n",
@@ -378,6 +388,10 @@ int main(int argc, char **argv)
         if (kind == PS2_IRXIMG_BOOT_MASS ||
             kind == PS2_IRXIMG_BOOT_ATA) {
             /* Already verified against the original manifest if available. */
+            target = target_path;
+        } else if (kind == PS2_IRXIMG_BOOT_MMCE) {
+            if (read_storage_target(cwd, target_path, sizeof(target_path)) < 0)
+                return -ENOENT;
             target = target_path;
         } else if (read_default_target(target_path, sizeof(target_path)) < 0) {
             printf("[irximg-bootstrap] no target in elf_path.ini\n");

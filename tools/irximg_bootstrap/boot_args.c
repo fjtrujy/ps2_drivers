@@ -1,5 +1,6 @@
 #include "boot_args.h"
 
+#include <ps2_boot_device.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -48,6 +49,26 @@ static const char *ata_path_suffix(const char *path)
     return cursor + 1;
 }
 
+static const char *mmce_path_suffix(const char *path)
+{
+    switch (getBootDeviceID(path)) {
+    case BOOT_DEVICE_MMCE:
+    case BOOT_DEVICE_MMCE0:
+    case BOOT_DEVICE_MMCE1:
+    case BOOT_DEVICE_MMCE2: {
+        const char *suffix = strchr(path, ':') + 1;
+        return *suffix == '/' ? suffix : NULL;
+    }
+    default:
+        return NULL;
+    }
+}
+
+int ps2_irximg_is_mmce(const char *path)
+{
+    return mmce_path_suffix(path) != NULL;
+}
+
 static int is_bootstrap_self_path(const char *path)
 {
     const char *name;
@@ -72,6 +93,12 @@ enum ps2_irximg_boot_kind ps2_irximg_boot_kind(
         if (is_hdd_launch(argv[i]))
             return PS2_IRXIMG_BOOT_HDD;
     }
+    for (i = 0; i < argc; ++i) {
+        if (ps2_irximg_is_mmce(argv[i]) && is_bootstrap_self_path(argv[i]))
+            return PS2_IRXIMG_BOOT_MMCE;
+    }
+    if (ps2_irximg_is_mmce(cwd))
+        return PS2_IRXIMG_BOOT_MMCE;
     if (ata_path_suffix(cwd) != NULL)
         return PS2_IRXIMG_BOOT_ATA;
     for (i = 0; i < argc; ++i) {
@@ -104,9 +131,9 @@ int ps2_irximg_target_index(int argc, const char *const argv[])
     return i;
 }
 
-int ps2_irximg_ata_launch_directory(int argc, const char *const argv[],
-                                    const char *cwd, char *directory,
-                                    size_t size)
+static int launch_directory(int argc, const char *const argv[], const char *cwd,
+                            char *directory, size_t size,
+                            const char *(*path_suffix)(const char *))
 {
     const char *path = NULL;
     const char *suffix;
@@ -122,15 +149,15 @@ int ps2_irximg_ata_launch_directory(int argc, const char *const argv[],
     /* Prefer the launcher's absolute ELF path: an IOP reset can make
      * newlib's initial cwd unavailable or malformed. */
     for (i = 0; i < argc; ++i) {
-        if (ata_path_suffix(argv[i]) && is_bootstrap_self_path(argv[i])) {
+        if (path_suffix(argv[i]) && is_bootstrap_self_path(argv[i])) {
             path = argv[i];
             from_argv = 1;
             break;
         }
     }
-    if (!path && ata_path_suffix(cwd))
+    if (!path && path_suffix(cwd))
         path = cwd;
-    if (!path || !(suffix = ata_path_suffix(path)))
+    if (!path || !(suffix = path_suffix(path)))
         return -1;
 
     end = path + strlen(path);
@@ -146,6 +173,18 @@ int ps2_irximg_ata_launch_directory(int argc, const char *const argv[],
     memcpy(directory, path, length);
     directory[length] = '\0';
     return 0;
+}
+
+int ps2_irximg_ata_launch_directory(int argc, const char *const argv[],
+                                    const char *cwd, char *directory, size_t size)
+{
+    return launch_directory(argc, argv, cwd, directory, size, ata_path_suffix);
+}
+
+int ps2_irximg_mmce_launch_directory(int argc, const char *const argv[],
+                                     const char *cwd, char *directory, size_t size)
+{
+    return launch_directory(argc, argv, cwd, directory, size, mmce_path_suffix);
 }
 
 int ps2_irximg_ata_mass_directory(const char *ata_directory,

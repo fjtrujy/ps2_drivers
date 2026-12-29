@@ -22,7 +22,7 @@
 #include "ps2_irx_ids.h"
 #include "ps2_boot_transport.h"
 
-#define PS2_DRIVER_REQ_KNOWN_MASK ((1u << 22) - 1u)
+#define PS2_DRIVER_REQ_KNOWN_MASK ((1u << 23) - 1u)
 
 struct ps2_irx_image_entry {
     uint32_t id;
@@ -148,6 +148,12 @@ uint32_t ps2_drivers_img_requirements_for_boot_device(enum BootDeviceIDs boot_de
     uint32_t requirements = PS2_DRIVER_REQ_FILEXIO;
 
     switch (boot_device) {
+        case BOOT_DEVICE_MMCE:
+        case BOOT_DEVICE_MMCE0:
+        case BOOT_DEVICE_MMCE1:
+        case BOOT_DEVICE_MMCE2:
+            requirements |= PS2_DRIVER_REQ_MMCE;
+            break;
         case BOOT_DEVICE_MC0:
         case BOOT_DEVICE_MC1:
             requirements |= PS2_DRIVER_REQ_MEMCARD;
@@ -278,6 +284,13 @@ static void expand_requirements(
     if (requirements & PS2_DRIVER_REQ_FILEXIO) {
         mark_module(requested, PS2_IRX_ID_IOMANX);
         mark_module(requested, PS2_IRX_ID_FILEXIO);
+    }
+
+    if (requirements & PS2_DRIVER_REQ_MMCE) {
+        mark_module(requested, PS2_IRX_ID_IOMANX);
+        mark_module(requested, PS2_IRX_ID_FILEXIO);
+        mark_module(requested, PS2_IRX_ID_SIO2MAN);
+        mark_module(requested, PS2_IRX_ID_MMCEMAN);
     }
 
     if (requirements & PS2_DRIVER_REQ_MEMCARD) {

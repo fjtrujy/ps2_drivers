@@ -4,6 +4,10 @@
 
 #define DEVICE_SLASH "/"
 
+#define DEVICE_MMCE    "mmce:"
+#define DEVICE_MMCE0    "mmce0:"
+#define DEVICE_MMCE1    "mmce1:"
+#define DEVICE_MMCE2    "mmce2:"
 #define DEVICE_MC0     "mc0:"
 #define DEVICE_MC1     "mc1:"
 #define DEVICE_CDROM   "cdrom0:"
@@ -44,6 +48,14 @@ static int has_device_prefix(const char *path, const char *device)
 char *rootDevicePath(enum BootDeviceIDs device_id)
 {
     switch (device_id) {
+        case BOOT_DEVICE_MMCE:
+            return DEVICE_MMCE DEVICE_SLASH;
+        case BOOT_DEVICE_MMCE0:
+            return DEVICE_MMCE0 DEVICE_SLASH;
+        case BOOT_DEVICE_MMCE1:
+            return DEVICE_MMCE1 DEVICE_SLASH;
+        case BOOT_DEVICE_MMCE2:
+            return DEVICE_MMCE2 DEVICE_SLASH;
         case BOOT_DEVICE_MC0:
             return DEVICE_MC0_PATH;
         case BOOT_DEVICE_MC1:
@@ -81,6 +93,14 @@ char *rootDevicePath(enum BootDeviceIDs device_id)
 
 enum BootDeviceIDs getBootDeviceID(const char *path)
 {
+    if (has_device_prefix(path, DEVICE_MMCE))
+        return BOOT_DEVICE_MMCE;
+    if (has_device_prefix(path, DEVICE_MMCE0))
+        return BOOT_DEVICE_MMCE0;
+    if (has_device_prefix(path, DEVICE_MMCE1))
+        return BOOT_DEVICE_MMCE1;
+    if (has_device_prefix(path, DEVICE_MMCE2))
+        return BOOT_DEVICE_MMCE2;
     if (has_device_prefix(path, DEVICE_MC0))
         return BOOT_DEVICE_MC0;
     if (has_device_prefix(path, DEVICE_MC1))
