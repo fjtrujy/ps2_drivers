@@ -23,7 +23,7 @@ jobs:
       with:
         repository: ps2-mmce/mmceman
         ref: 7ce3d72b0488396a90b6048a74ccb49dc100d672
-        path: external/mmceman
+        path: external
 
     - name: Build MMCEMAN
       run: |
