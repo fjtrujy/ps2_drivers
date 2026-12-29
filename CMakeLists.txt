@@ -111,30 +111,13 @@ add_custom_command(
 add_custom_target(cacheio_artifacts DEPENDS "${CACHEIO_EE_LIB}" "${CACHEIO_IRX}")
 
 # ============================================================================
-# MMCEMAN is distributed separately from PS2SDK. Allow offline builds.
-set(MMCEMAN_IRX "" CACHE FILEPATH "Existing mmceman.irx to use instead of building it")
-if(NOT MMCEMAN_IRX)
-    if(POLICY CMP0135)
-        cmake_policy(SET CMP0135 NEW)
-    endif()
-    include(FetchContent)
-    FetchContent_Declare(mmceman
-        URL https://codeload.github.com/ps2-mmce/mmceman/tar.gz/7ce3d72b0488396a90b6048a74ccb49dc100d672
-        URL_HASH SHA256=a05f3986515cef7f0a50858b155943186344d2bbe6f578080c1a8f21b57a7db6
-    )
-    if(COMMAND FetchContent_MakeAvailable)
-        FetchContent_MakeAvailable(mmceman)
-    else()
-        FetchContent_Populate(mmceman)
-    endif()
-    set(MMCEMAN_IRX "${mmceman_SOURCE_DIR}/mmceman/irx/mmceman.irx")
-    add_custom_command(
-        OUTPUT "${MMCEMAN_IRX}"
-        COMMAND ${CMAKE_MAKE_PROGRAM} -C "${mmceman_SOURCE_DIR}/mmceman"
-        COMMENT "Building MMCEMAN for MMCE filesystem access"
-        VERBATIM
-    )
-    add_custom_target(mmceman_artifact DEPENDS "${MMCEMAN_IRX}")
+# MMCEMAN is distributed separately from PS2SDK.
+set(MMCEMAN_IRX "${PS2SDK}/iop/irx/mmceman.irx" CACHE FILEPATH "Path to the optional MMCEMAN module")
+if(EXISTS "${MMCEMAN_IRX}" AND NOT IS_DIRECTORY "${MMCEMAN_IRX}")
+    set(HAVE_MMCEMAN ON)
+else()
+    set(HAVE_MMCEMAN OFF)
+    message(WARNING "MMCEMAN IRX not found at '${MMCEMAN_IRX}', skipping MMCE support. Set -DMMCEMAN_IRX=/path/to/mmceman.irx to enable it.")
 endif()
 
 # Function: add_irx_source
@@ -226,6 +209,13 @@ endfunction()
 set(IRX_MANIFEST "${CMAKE_SOURCE_DIR}/irx/manifest.txt")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${IRX_MANIFEST}")
 file(STRINGS "${IRX_MANIFEST}" IRX_MANIFEST_LINES)
+if(NOT HAVE_MMCEMAN)
+    list(FILTER IRX_MANIFEST_LINES EXCLUDE REGEX "[|]mmceman[.]irx[|]")
+endif()
+# The packer, validator and descriptors must agree on the available modules.
+set(IRX_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/irx-manifest.txt")
+list(JOIN IRX_MANIFEST_LINES "\n" manifest_text)
+file(WRITE "${IRX_MANIFEST}" "${manifest_text}\n")
 
 set(IRX_SOURCES "")
 set(IRX_INPUTS "")
@@ -350,9 +340,6 @@ add_custom_target(ps2_drivers_irximg ALL
     DEPENDS "${IRX_IMAGE}"
 )
 
-if(TARGET mmceman_artifact)
-    add_dependencies(ps2_drivers_irximg mmceman_artifact)
-endif()
 
 add_custom_target(ps2_drivers_irximg_check
     COMMAND "${IRXIMG_TOOL}" pack "${IRX_MANIFEST}" "${IRXIMG_INPUT_DIR}" "${IRX_IMAGE_DETERMINISM}"
@@ -495,6 +482,11 @@ add_driver_objects(fileXio internals init deinit)
 # Memory card driver
 add_driver_objects(memcard internals init deinit)
 add_driver_objects(mmce internals init deinit)
+if(HAVE_MMCEMAN)
+    foreach(part internals init deinit)
+        target_compile_definitions(${part}_ps2_mmce_driver PRIVATE HAVE_MMCEMAN)
+    endforeach()
+endif()
 
 # BDM driver
 add_driver_objects(bdm internals init deinit)
@@ -626,9 +618,6 @@ add_library(ps2_drivers_impl STATIC
     ${PS2_DRIVER_OBJECTS}
 )
 add_dependencies(ps2_drivers_impl cacheio_artifacts)
-if(TARGET mmceman_artifact)
-    add_dependencies(ps2_drivers_impl mmceman_artifact)
-endif()
 
 set_target_properties(ps2_drivers_impl PROPERTIES
     OUTPUT_NAME "ps2_drivers_impl"
@@ -800,6 +789,9 @@ if(NOT SKIP_INSTALL_HEADERS AND NOT SKIP_INSTALL_ALL)
 endif()
 
 if(NOT SKIP_INSTALL_FILES AND NOT SKIP_INSTALL_ALL )
+    if(HAVE_MMCEMAN)
+        install(FILES "${CMAKE_SOURCE_DIR}/licenses/MMCEMAN.txt" DESTINATION "${INSTALL_SHARE_DIR}")
+    endif()
     install(
         FILES ${PS2_DRIVERS_PC} ${PS2_DRIVERS_IMG_PC}
         DESTINATION "${INSTALL_PKGCONFIG_DIR}"
@@ -810,7 +802,7 @@ if(NOT SKIP_INSTALL_FILES AND NOT SKIP_INSTALL_ALL )
         DESTINATION "${INSTALL_SHARE_DIR}"
     )
     install(
-        FILES "${IRX_IMAGE}" "${CMAKE_SOURCE_DIR}/licenses/MMCEMAN.txt"
+        FILES "${IRX_IMAGE}"
         DESTINATION "${INSTALL_SHARE_DIR}"
     )
 endif()

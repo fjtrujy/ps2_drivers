@@ -57,9 +57,10 @@ export PS2SDK=$PS2DEV/ps2sdk
 export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
 ```
 
-CMake downloads a pinned, SHA-256 verified [MMCEMAN](https://github.com/ps2-mmce/mmceman)
-source archive on first configuration and builds the IOP module. For an offline
-build, configure with `-DMMCEMAN_IRX=/absolute/path/to/mmceman.irx`.
+MMCE support is optional. CMake looks for `$PS2SDK/iop/irx/mmceman.irx` or
+a local file specified with `-DMMCEMAN_IRX=/absolute/path/to/mmceman.irx`.
+If the file is missing, CMake warns and builds without MMCE. CI checks out
+and builds [MMCEMAN](https://github.com/ps2-mmce/mmceman) separately.
 Include [the MMCEMAN license](licenses/MMCEMAN.txt) when distributing the module.
 
 ### Build and Install

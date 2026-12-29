@@ -5,6 +5,22 @@
 #include <ps2_mmce_driver.h>
 #include <ps2_sio2man_driver.h>
 
+#ifndef HAVE_MMCEMAN
+#ifdef F_init_ps2_mmce_driver
+enum MMCE_INIT_STATUS init_mmce_driver(bool init_dependencies)
+{
+    (void)init_dependencies;
+    return MMCE_INIT_STATUS_IRX_NOT_SUPPORTED;
+}
+#endif
+
+#ifdef F_deinit_ps2_mmce_driver
+void deinit_mmce_driver(bool deinit_dependencies)
+{
+    (void)deinit_dependencies;
+}
+#endif
+#else
 EXTERN_PS2_IRX_MODULE(mmceman);
 
 #ifdef F_internals_ps2_mmce_driver
@@ -49,3 +65,4 @@ void deinit_mmce_driver(bool deinit_dependencies)
     }
 }
 #endif
+#endif /* HAVE_MMCEMAN */

@@ -285,12 +285,14 @@ static void expand_requirements(
         mark_module(requested, PS2_IRX_ID_FILEXIO);
     }
 
+#ifdef PS2_IRX_ID_MMCEMAN
     if (requirements & PS2_DRIVER_REQ_MMCE) {
         mark_module(requested, PS2_IRX_ID_IOMANX);
         mark_module(requested, PS2_IRX_ID_FILEXIO);
         mark_module(requested, PS2_IRX_ID_SIO2MAN);
         mark_module(requested, PS2_IRX_ID_MMCEMAN);
     }
+#endif
 
     if (requirements & PS2_DRIVER_REQ_MEMCARD) {
         mark_module(requested, PS2_IRX_ID_SIO2MAN);
@@ -610,6 +612,14 @@ static int stage_from_path(const char *image_path, uint32_t driver_requirements,
 
     if (g_staged_modules != NULL || g_staged_count != 0u)
         return PS2_DRIVERS_IMG_ERR_ALREADY_STAGED;
+
+#ifndef PS2_IRX_ID_MMCEMAN
+    /* All-filesystem callers request every available driver. */
+    if ((driver_requirements & PS2_DRIVER_REQ_FILESYSTEM_ALL) == PS2_DRIVER_REQ_FILESYSTEM_ALL)
+        driver_requirements &= ~PS2_DRIVER_REQ_MMCE;
+    if (driver_requirements & PS2_DRIVER_REQ_MMCE)
+        return PS2_DRIVERS_IMG_ERR_MISSING_MODULE;
+#endif
 
     file = fopen(image_path, "rb");
     if (file == NULL)
