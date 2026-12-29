@@ -54,8 +54,7 @@ static const char *mmce_path_suffix(const char *path)
     switch (getBootDeviceID(path)) {
     case BOOT_DEVICE_MMCE:
     case BOOT_DEVICE_MMCE0:
-    case BOOT_DEVICE_MMCE1:
-    case BOOT_DEVICE_MMCE2: {
+    case BOOT_DEVICE_MMCE1: {
         const char *suffix = strchr(path, ':') + 1;
         return *suffix == '/' ? suffix : NULL;
     }
@@ -99,6 +98,8 @@ enum ps2_irximg_boot_kind ps2_irximg_boot_kind(
     }
     if (ps2_irximg_is_mmce(cwd))
         return PS2_IRXIMG_BOOT_MMCE;
+    if (cwd && strncmp(cwd, "mmce", 4) == 0)
+        return PS2_IRXIMG_BOOT_UNKNOWN;
     if (ata_path_suffix(cwd) != NULL)
         return PS2_IRXIMG_BOOT_ATA;
     for (i = 0; i < argc; ++i) {

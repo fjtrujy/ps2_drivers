@@ -166,11 +166,9 @@ init_audio_driver();
 init_joystick_driver(true);
 ```
 
-For MMCE launches, the boot-only helpers preserve `mmce:`, `mmce0:`, `mmce1:`
-and `mmce2:` and select MMCEMAN, SIO2MAN, iomanX and fileXio. MMCEMAN documents
-`mmce0:` and `mmce1:` for the two physical slots. The pinned driver uses the
-first port for an unnumbered path and for unit 2. Use the numbered native
-paths when selecting a specific card. Rebuild and deploy the matching
+For MMCE launches, the boot-only helpers preserve `mmce:`, `mmce0:` and
+`mmce1:` and select MMCEMAN, SIO2MAN, iomanX and fileXio. Use `mmce0:` for
+the first slot and `mmce1:` for the second. Rebuild and deploy the matching
 `ps2_drivers.irximg` when upgrading an external-image application.
 
 For `mass:`, `mass0:` and `mass1:`, current-boot image staging queries

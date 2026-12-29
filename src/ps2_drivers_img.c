@@ -151,7 +151,6 @@ uint32_t ps2_drivers_img_requirements_for_boot_device(enum BootDeviceIDs boot_de
         case BOOT_DEVICE_MMCE:
         case BOOT_DEVICE_MMCE0:
         case BOOT_DEVICE_MMCE1:
-        case BOOT_DEVICE_MMCE2:
             requirements |= PS2_DRIVER_REQ_MMCE;
             break;
         case BOOT_DEVICE_MC0:

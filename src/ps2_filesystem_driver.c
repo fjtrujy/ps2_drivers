@@ -62,7 +62,6 @@ void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
         case BOOT_DEVICE_MMCE:
         case BOOT_DEVICE_MMCE0:
         case BOOT_DEVICE_MMCE1:
-        case BOOT_DEVICE_MMCE2:
             deinit_mmce_driver(false);
             deinit_sio2man_driver();
             break;
@@ -170,7 +169,6 @@ void init_only_boot_ps2_filesystem_driver() {
         case BOOT_DEVICE_MMCE:
         case BOOT_DEVICE_MMCE0:
         case BOOT_DEVICE_MMCE1:
-        case BOOT_DEVICE_MMCE2:
             if (init_sio2man_driver() < 0 || init_mmce_driver(false) < 0)
                 return;
             break;
