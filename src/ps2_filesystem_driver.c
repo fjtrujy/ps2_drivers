@@ -18,41 +18,40 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <kernel.h>
-#include <libpwroff.h>
+#include "ps2_storage_poweroff.h"
 
 #include <ps2_filesystem_driver.h>
 #include "ps2_removable_boot.h"
 
 
 #if F___internal_deinit_ps2_filesystem_driver
-void __internal_deinit_ps2_filesystem_driver(bool deinit_powerOff) {
+void __internal_deinit_ps2_filesystem_driver(void) {
     deinit_hdd_driver(false);
     deinit_cdfs_driver();
     deinit_mx4sio_driver(false);
     deinit_usb_driver(true);
     deinit_memcard_driver(true);
-    deinit_fileXio_driver();
     deinit_dev9_driver();
+    deinit_fileXio_driver();
 
-    if (deinit_powerOff)
-        deinit_poweroff_driver();
+    deinit_poweroff_driver();
 }
 #else
-void __internal_deinit_ps2_filesystem_driver(bool deinit_powerOff);
+void __internal_deinit_ps2_filesystem_driver(void);
 #endif
 
 #if F_deinit_ps2_filesystem_driver
 void deinit_ps2_filesystem_driver() {
     umount_current_hdd_partition();
 
-    __internal_deinit_ps2_filesystem_driver(true);
+    __internal_deinit_ps2_filesystem_driver();
 }
 #endif
 #if F___internal_deinit_only_boot_ps2_filesystem_driver
 enum BootDeviceIDs __boot_device_id = BOOT_DEVICE_UNKNOWN;
 enum ps2_boot_transport __boot_transport;
 
-void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
+void __internal_deinit_only_boot_ps2_filesystem_driver(void) {
     switch (__boot_device_id) {
         case BOOT_DEVICE_MC0:
         case BOOT_DEVICE_MC1:
@@ -74,9 +73,7 @@ void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
         case BOOT_DEVICE_HDD0: {
             deinit_hdd_driver(false);
             deinit_dev9_driver();
-            if (deinit_powerOff) {
-                deinit_poweroff_driver();
-            }
+            deinit_poweroff_driver();
             break;
         }
         case BOOT_DEVICE_HOST:
@@ -94,7 +91,7 @@ void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff) {
 #else
 extern enum BootDeviceIDs __boot_device_id;
 extern enum ps2_boot_transport __boot_transport;
-void __internal_deinit_only_boot_ps2_filesystem_driver(bool deinit_powerOff);
+void __internal_deinit_only_boot_ps2_filesystem_driver(void);
 #endif
 
 #if F_deinit_only_boot_ps2_filesystem_driver
@@ -108,16 +105,11 @@ void deinit_only_boot_ps2_filesystem_driver() {
             break;
     }
 
-    __internal_deinit_only_boot_ps2_filesystem_driver(true);
+    __internal_deinit_only_boot_ps2_filesystem_driver();
 }
 #endif
 
 #if F_init_ps2_filesystem_driver
-static void poweroffHandler(void *arg) {
-    __internal_deinit_ps2_filesystem_driver(false);
-    poweroffShutdown();
-}
-
 void init_ps2_filesystem_driver() {
     char cwd[FILENAME_MAX];
 
@@ -130,7 +122,7 @@ void init_ps2_filesystem_driver() {
     init_dev9_driver();
     init_hdd_driver(false, true);
 
-    poweroffSetCallback(&poweroffHandler, NULL);
+    poweroffSetCallback(ps2_pfs_poweroff, NULL);
     mount_current_hdd_partition();
 
     getcwd(cwd, sizeof(cwd));
@@ -139,11 +131,6 @@ void init_ps2_filesystem_driver() {
 #endif
 
 #if F_init_only_boot_ps2_filesystem_driver
-static void poweroffHandler(void *arg) {
-    __internal_deinit_only_boot_ps2_filesystem_driver(false);
-    poweroffShutdown();
-}
-
 void init_only_boot_ps2_filesystem_driver() {
     char cwd[FILENAME_MAX];
     if (getcwd(cwd, sizeof(cwd)) == NULL)
@@ -175,7 +162,7 @@ void init_only_boot_ps2_filesystem_driver() {
             init_poweroff_driver();
             init_dev9_driver();
             init_hdd_driver(false, false);
-            poweroffSetCallback(&poweroffHandler, NULL);
+            poweroffSetCallback(ps2_pfs_poweroff, NULL);
             mount_current_hdd_partition();
             // When mounting the HDD, the current working directory is changed
             getcwd(cwd, sizeof(cwd));

@@ -10,6 +10,7 @@
 #include <ps2_fileXio_driver.h>
 #include <ps2_hdd_driver.h>
 #include <ps2_poweroff_driver.h>
+#include "ps2_storage_poweroff.h"
 #include <fileXio_rpc.h>
 #endif
 
@@ -132,6 +133,7 @@ int ps2_hdd_launch_restore(const ps2_hdd_launch_context_t *context)
         init_hdd_driver(false, false) != HDD_INIT_STATUS_IRX_OK)
         return PS2_HDD_LAUNCH_ERR_DRIVERS;
 
+    poweroffSetCallback(ps2_pfs_poweroff, NULL);
     mountpoint = strncmp(context->directory, "pfs0:/", 6) == 0 ? "pfs0:" : "pfs:";
     if (mount_hdd_partition(mountpoint, context->partition) != HDD_MOUNT_STATUS_OK)
         return PS2_HDD_LAUNCH_ERR_MOUNT;

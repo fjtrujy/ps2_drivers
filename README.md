@@ -44,6 +44,18 @@ With the solution that I propose within this library, the developer just needs t
 
 Most drivers accept a `bool` parameter to automatically initialize their dependencies.
 
+## Returning to a launcher and powering off
+
+Normal driver deinitialization leaves DEV9 powered. Close application files and
+unmount PFS before releasing HDD, DEV9 and FileXio. A network driver releasing
+DEV9 must also leave the disk spinning.
+
+The filesystem helpers and APA/PFS and ATA/BDM launch restore helpers install
+a power button callback. Applications replacing it should finish pending writes,
+unmount any PFS partition, call `poweroff_dev9_driver()` with FileXio and ATA
+still loaded, then call `poweroffShutdown()` even if DEV9 reported an error.
+The ATA standby callback runs on the IOP during `DDIOC_OFF`.
+
 ## BUILDING
 
 This library uses CMake as its build system. You need to have PS2DEV and PS2SDK properly set up before building, plus a native host C compiler (`cc`, `gcc`, or `clang`) for the IRX image tooling.
