@@ -24,7 +24,11 @@ enum DEV9_INIT_STATUS {
 };
 
 enum DEV9_INIT_STATUS init_dev9_driver(void);
+/* Release the module without changing HDD power on return to a launcher. */
 void deinit_dev9_driver(void);
+/* Console shutdown only. Call with FileXio and ATA still resident.
+ * Returns the DEV9 devctl result, or a negative value if unavailable. */
+int poweroff_dev9_driver(void);
 
 #ifdef __cplusplus
 }

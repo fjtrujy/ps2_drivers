@@ -12,6 +12,7 @@
 #include <ps2_dev9_driver.h>
 #include <ps2_fileXio_driver.h>
 #include <ps2_poweroff_driver.h>
+#include "ps2_storage_poweroff.h"
 #endif
 
 static int is_mass_directory(const char *path)
@@ -86,6 +87,7 @@ int ps2_ata_bdm_launch_restore(const ps2_ata_bdm_launch_context_t *context)
         init_ata_bdm_driver(false) != ATA_BDM_INIT_STATUS_OK)
         return PS2_ATA_BDM_LAUNCH_ERR_DRIVERS;
 
+    poweroffSetCallback(ps2_storage_poweroff, NULL);
     /* BDM publishes the mass: mount asynchronously after ata_bd probes the
      * device. Preserve the exact massN: slot; never silently select USB. */
     while (retries-- > 0) {

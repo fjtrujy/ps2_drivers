@@ -59,10 +59,19 @@ static void unloadIRXs(void) {
     }
 }
 
-void deinit_dev9_driver() {
-    if (__dev9_init_status == DEV9_INIT_STATUS_OK) {
-        while (fileXioDevctl("dev9x:", DDIOC_OFF, NULL, 0, NULL, 0) < 0) {};
-    }
+void deinit_dev9_driver(void) {
     unloadIRXs();
+    __dev9_init_status = DEV9_INIT_STATUS_UNKNOWN;
+}
+#endif
+
+#ifdef F_poweroff_ps2_dev9_driver
+int poweroff_dev9_driver(void) {
+    if (__dev9_init_status != DEV9_INIT_STATUS_OK)
+        return -1;
+
+    /* DEV9 runs the ATA standby callback. A failed RPC must not prevent
+     * the power button handler from reaching poweroffShutdown(). */
+    return fileXioDevctl("dev9x:", DDIOC_OFF, NULL, 0, NULL, 0);
 }
 #endif

@@ -308,9 +308,9 @@ enum HDD_MOUNT_STATUS mount_current_hdd_partition() {
 #ifdef F_umount_hdd_partition_ps2_hdd_driver
 void umount_hdd_partition(const char *mountpoint) {
     if (__mount_status == HDD_MOUNT_STATUS_OK) {
-        fileXioUmount(mountpoint);
-        fileXioDevctl(mountpoint, PDIOC_CLOSEALL, NULL, 0, NULL, 0);
-        fileXioDevctl("hdd0:", HDIOC_IDLEIMM, NULL, 0, NULL, 0);
+        if (fileXioUmount(mountpoint) < 0)
+            return;
+        fileXioDevctl("hdd0:", HDIOC_FLUSH, NULL, 0, NULL, 0);
 
         __mount_status = HDD_MOUNT_STATUS_UKNOWN;
         memset(__mountString, 0, 10);
@@ -321,6 +321,15 @@ void umount_hdd_partition(const char *mountpoint);
 #endif
 
 #ifdef F_umount_current_partition_ps2_hdd_driver
+/* Only the power button may interrupt a game with files still open.
+ * PDIOC_CLOSEALL affects all PFS mounts. */
+void ps2_hdd_prepare_poweroff(void) {
+    if (__mount_status == HDD_MOUNT_STATUS_OK) {
+        fileXioDevctl(__mountString, PDIOC_CLOSEALL, NULL, 0, NULL, 0);
+        umount_current_hdd_partition();
+    }
+}
+
 void umount_current_hdd_partition() {
     umount_hdd_partition(__mountString);
 }

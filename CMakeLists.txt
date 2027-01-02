@@ -401,6 +401,41 @@ add_custom_target(ps2_drivers_hdd_launch_check
     VERBATIM
 )
 
+# Host-only SDK stubs. Keep them out of the EE include path.
+set(STORAGE_STUBS "${IRXIMG_TOOL_DIR}/storage-stubs")
+file(MAKE_DIRECTORY "${STORAGE_STUBS}")
+foreach(header kernel sifrpc io_common)
+    file(WRITE "${STORAGE_STUBS}/${header}.h" "")
+endforeach()
+file(WRITE "${STORAGE_STUBS}/loadfile.h" "int SifUnloadModule(int);\n")
+file(WRITE "${STORAGE_STUBS}/libpwroff.h" [=[
+void poweroffSetCallback(void (*)(void *), void *);
+void poweroffShutdown(void);
+]=])
+file(WRITE "${STORAGE_STUBS}/fileXio_rpc.h" [=[
+int fileXioUmount(const char *);
+int fileXioDevctl(const char *, int, void *, int, void *, int);
+]=])
+file(WRITE "${STORAGE_STUBS}/hdd-ioctl.h" [=[
+#define DDIOC_OFF 1
+#define PDIOC_CLOSEALL 2
+#define HDIOC_FLUSH 3
+]=])
+add_custom_target(ps2_drivers_storage_poweroff_check
+    COMMAND ${PS2_DRIVERS_HOST_C_COMPILER} -std=gnu11 -Wall -Werror
+        -I${STORAGE_STUBS} -I${CMAKE_SOURCE_DIR}/include
+        -D__PS2__ -Dchdir=mock_chdir
+        -DF_internals_ps2_dev9_driver -DF_deinit_ps2_dev9_driver -DF_poweroff_ps2_dev9_driver
+        -DF_internals_ps2_hdd_driver -DF_umount_hdd_partition_ps2_hdd_driver
+        -DF_umount_current_partition_ps2_hdd_driver
+        src/ps2_dev9_driver.c src/ps2_hdd_driver.c
+        src/ps2_hdd_launch.c src/ps2_ata_bdm_launch.c tools/ps2_storage_poweroff_test.c
+        -o "${IRXIMG_TOOL_DIR}/ps2_storage_poweroff_test"
+    COMMAND "${IRXIMG_TOOL_DIR}/ps2_storage_poweroff_test"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    VERBATIM
+)
+
 set(BOOTSTRAP_ARGS_TEST "${IRXIMG_TOOL_DIR}/ps2_bootstrap_args_test")
 add_custom_command(
     OUTPUT "${BOOTSTRAP_ARGS_TEST}"
@@ -472,7 +507,7 @@ add_driver_objects(mx4sio internals init deinit)
 add_driver_objects(cdfs internals init deinit)
 
 # DEV9 driver
-add_driver_objects(dev9 internals init deinit)
+add_driver_objects(dev9 internals init deinit poweroff)
 
 # HDD driver
 add_driver_objects(hdd
