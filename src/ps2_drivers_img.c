@@ -22,7 +22,7 @@
 #include "ps2_irx_ids.h"
 #include "ps2_boot_transport.h"
 
-#define PS2_DRIVER_REQ_KNOWN_MASK ((1u << 22) - 1u)
+#define PS2_DRIVER_REQ_KNOWN_MASK ((1u << 23) - 1u)
 
 struct ps2_irx_image_entry {
     uint32_t id;
@@ -148,6 +148,11 @@ uint32_t ps2_drivers_img_requirements_for_boot_device(enum BootDeviceIDs boot_de
     uint32_t requirements = PS2_DRIVER_REQ_FILEXIO;
 
     switch (boot_device) {
+        case BOOT_DEVICE_MMCE:
+        case BOOT_DEVICE_MMCE0:
+        case BOOT_DEVICE_MMCE1:
+            requirements |= PS2_DRIVER_REQ_MMCE;
+            break;
         case BOOT_DEVICE_MC0:
         case BOOT_DEVICE_MC1:
             requirements |= PS2_DRIVER_REQ_MEMCARD;
@@ -279,6 +284,15 @@ static void expand_requirements(
         mark_module(requested, PS2_IRX_ID_IOMANX);
         mark_module(requested, PS2_IRX_ID_FILEXIO);
     }
+
+#ifdef PS2_IRX_ID_MMCEMAN
+    if (requirements & PS2_DRIVER_REQ_MMCE) {
+        mark_module(requested, PS2_IRX_ID_IOMANX);
+        mark_module(requested, PS2_IRX_ID_FILEXIO);
+        mark_module(requested, PS2_IRX_ID_SIO2MAN);
+        mark_module(requested, PS2_IRX_ID_MMCEMAN);
+    }
+#endif
 
     if (requirements & PS2_DRIVER_REQ_MEMCARD) {
         mark_module(requested, PS2_IRX_ID_SIO2MAN);
@@ -598,6 +612,14 @@ static int stage_from_path(const char *image_path, uint32_t driver_requirements,
 
     if (g_staged_modules != NULL || g_staged_count != 0u)
         return PS2_DRIVERS_IMG_ERR_ALREADY_STAGED;
+
+#ifndef PS2_IRX_ID_MMCEMAN
+    /* All-filesystem callers request every available driver. */
+    if ((driver_requirements & PS2_DRIVER_REQ_FILESYSTEM_ALL) == PS2_DRIVER_REQ_FILESYSTEM_ALL)
+        driver_requirements &= ~PS2_DRIVER_REQ_MMCE;
+    if (driver_requirements & PS2_DRIVER_REQ_MMCE)
+        return PS2_DRIVERS_IMG_ERR_MISSING_MODULE;
+#endif
 
     file = fopen(image_path, "rb");
     if (file == NULL)

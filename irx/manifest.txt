@@ -28,3 +28,4 @@
 27|ps2ips.irx|ps2ips_irx|ps2ips
 28|cacheio.irx|cacheio_irx|cacheio
 29|ata_bd.irx|ata_bd_irx|ata_bd
+30|mmceman.irx|mmceman_irx|mmceman

@@ -111,11 +111,22 @@ add_custom_command(
 add_custom_target(cacheio_artifacts DEPENDS "${CACHEIO_EE_LIB}" "${CACHEIO_IRX}")
 
 # ============================================================================
+# MMCEMAN is distributed separately from PS2SDK.
+set(MMCEMAN_IRX "${PS2SDK}/iop/irx/mmceman.irx" CACHE FILEPATH "Path to the optional MMCEMAN module")
+if(EXISTS "${MMCEMAN_IRX}" AND NOT IS_DIRECTORY "${MMCEMAN_IRX}")
+    set(HAVE_MMCEMAN ON)
+else()
+    set(HAVE_MMCEMAN OFF)
+    message(WARNING "MMCEMAN IRX not found at '${MMCEMAN_IRX}', skipping MMCE support. Set -DMMCEMAN_IRX=/path/to/mmceman.irx to enable it.")
+endif()
+
 # Function: add_irx_source
 # Converts an IRX file to a C source file using bin2c
 # ============================================================================
 function(add_irx_source irx_filename irx_symbol output_var)
-    if(irx_filename STREQUAL "cacheio.irx")
+    if(irx_filename STREQUAL "mmceman.irx")
+        set(irx_path "${MMCEMAN_IRX}")
+    elseif(irx_filename STREQUAL "cacheio.irx")
         set(irx_path "${CACHEIO_IRX}")
     else()
         set(irx_path "${PS2SDK}/iop/irx/${irx_filename}")
@@ -198,6 +209,13 @@ endfunction()
 set(IRX_MANIFEST "${CMAKE_SOURCE_DIR}/irx/manifest.txt")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${IRX_MANIFEST}")
 file(STRINGS "${IRX_MANIFEST}" IRX_MANIFEST_LINES)
+if(NOT HAVE_MMCEMAN)
+    list(FILTER IRX_MANIFEST_LINES EXCLUDE REGEX "[|]mmceman[.]irx[|]")
+endif()
+# The packer, validator and descriptors must agree on the available modules.
+set(IRX_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/irx-manifest.txt")
+list(JOIN IRX_MANIFEST_LINES "\n" manifest_text)
+file(WRITE "${IRX_MANIFEST}" "${manifest_text}\n")
 
 set(IRX_SOURCES "")
 set(IRX_INPUTS "")
@@ -239,6 +257,8 @@ foreach(irx_manifest_line IN LISTS IRX_MANIFEST_LINES)
     list(APPEND IRX_EXTERNAL_DESCRIPTOR_OBJECTS "${generated_external_irx_descriptor_object}")
     if(irx_filename STREQUAL "cacheio.irx")
         list(APPEND IRX_INPUTS "${CACHEIO_IRX}")
+    elseif(irx_filename STREQUAL "mmceman.irx")
+        list(APPEND IRX_INPUTS "${MMCEMAN_IRX}")
     else()
         list(APPEND IRX_INPUTS "${PS2SDK}/iop/irx/${irx_filename}")
     endif()
@@ -280,11 +300,12 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND}
         -DMANIFEST=${IRX_MANIFEST}
         -DPS2SDK_IRX_DIR=${PS2SDK}/iop/irx
+        -DMMCEMAN_IRX=${MMCEMAN_IRX}
         -DCACHEIO_IRX=${CACHEIO_IRX}
         -DOUTPUT_DIR=${IRXIMG_INPUT_DIR}
         -P ${CMAKE_SOURCE_DIR}/cmake/StageIrximgInputs.cmake
     COMMAND ${CMAKE_COMMAND} -E touch "${IRXIMG_INPUT_DIR}/.ready"
-    DEPENDS "${IRX_MANIFEST}" ${IRX_INPUTS}
+    DEPENDS "${IRX_MANIFEST}" ${IRX_INPUTS} "${CMAKE_SOURCE_DIR}/cmake/StageIrximgInputs.cmake"
     COMMENT "Staging ps2_drivers IRX image inputs"
     VERBATIM
 )
@@ -318,6 +339,7 @@ add_custom_command(
 add_custom_target(ps2_drivers_irximg ALL
     DEPENDS "${IRX_IMAGE}"
 )
+
 
 add_custom_target(ps2_drivers_irximg_check
     COMMAND "${IRXIMG_TOOL}" pack "${IRX_MANIFEST}" "${IRXIMG_INPUT_DIR}" "${IRX_IMAGE_DETERMINISM}"
@@ -407,11 +429,15 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E make_directory "${IRXIMG_TOOL_DIR}"
     COMMAND ${PS2_DRIVERS_HOST_C_COMPILER}
         -std=c99 -O2 -Wall -Wextra -Werror
+        -I${CMAKE_SOURCE_DIR}/include
+        "${CMAKE_SOURCE_DIR}/src/ps2_boot_device.c"
         "${CMAKE_SOURCE_DIR}/tools/irximg_bootstrap/boot_args.c"
         "${CMAKE_SOURCE_DIR}/tools/irximg_bootstrap/boot_args_test.c"
         -o "${BOOTSTRAP_ARGS_TEST}"
     DEPENDS
         "${CMAKE_SOURCE_DIR}/tools/irximg_bootstrap/boot_args.c"
+        "${CMAKE_SOURCE_DIR}/src/ps2_boot_device.c"
+        "${CMAKE_SOURCE_DIR}/include/ps2_boot_device.h"
         "${CMAKE_SOURCE_DIR}/tools/irximg_bootstrap/boot_args.h"
         "${CMAKE_SOURCE_DIR}/tools/irximg_bootstrap/boot_args_test.c"
     VERBATIM
@@ -455,6 +481,12 @@ add_driver_objects(fileXio internals init deinit)
 
 # Memory card driver
 add_driver_objects(memcard internals init deinit)
+add_driver_objects(mmce internals init deinit)
+if(HAVE_MMCEMAN)
+    foreach(part internals init deinit)
+        target_compile_definitions(${part}_ps2_mmce_driver PRIVATE HAVE_MMCEMAN)
+    endforeach()
+endif()
 
 # BDM driver
 add_driver_objects(bdm internals init deinit)
@@ -553,6 +585,7 @@ set(PS2_DRIVER_OBJECTS
     ${sio2man_DRIVER_OBJECTS}
     ${fileXio_DRIVER_OBJECTS}
     ${memcard_DRIVER_OBJECTS}
+    ${mmce_DRIVER_OBJECTS}
     ${bdm_DRIVER_OBJECTS}
     ${usbd_DRIVER_OBJECTS}
     ${usb_DRIVER_OBJECTS}
@@ -756,6 +789,9 @@ if(NOT SKIP_INSTALL_HEADERS AND NOT SKIP_INSTALL_ALL)
 endif()
 
 if(NOT SKIP_INSTALL_FILES AND NOT SKIP_INSTALL_ALL )
+    if(HAVE_MMCEMAN)
+        install(FILES "${CMAKE_SOURCE_DIR}/licenses/MMCEMAN.txt" DESTINATION "${INSTALL_SHARE_DIR}")
+    endif()
     install(
         FILES ${PS2_DRIVERS_PC} ${PS2_DRIVERS_IMG_PC}
         DESTINATION "${INSTALL_PKGCONFIG_DIR}"

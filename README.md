@@ -34,6 +34,7 @@ With the solution that I propose within this library, the developer just needs t
 | Keyboard | `init_keyboard_driver(bool)` | USB keyboard support |
 | Memory Card | `init_memcard_driver(bool)` | Memory card access |
 | Mouse | `init_mouse_driver(bool)` | USB mouse support |
+| MMCE | `init_mmce_driver(bool)` | MMCE filesystem via MMCEMAN |
 | MX4SIO | `init_mx4sio_driver(bool)` | SD card via memory card slot adapter |
 | Netman | `init_netman_driver()` | Network manager |
 | Poweroff | `init_poweroff_driver()` | Power-off callback handling |
@@ -55,6 +56,12 @@ export PS2DEV=/path/to/ps2dev
 export PS2SDK=$PS2DEV/ps2sdk
 export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
 ```
+
+MMCE support is optional. CMake looks for `$PS2SDK/iop/irx/mmceman.irx` or
+a local file specified with `-DMMCEMAN_IRX=/absolute/path/to/mmceman.irx`.
+If the file is missing, CMake warns and builds without MMCE. CI checks out
+and builds [MMCEMAN](https://github.com/ps2-mmce/mmceman) separately.
+Include [the MMCEMAN license](licenses/MMCEMAN.txt) when distributing the module.
 
 ### Build and Install
 
@@ -88,7 +95,7 @@ cmake .. -DBUILD_SAMPLES=OFF
 The build process will generate:
 - `libps2_drivers.a` - The main library combining all drivers and PS2SDK libraries
 - `libps2_drivers_img.a` - External-image flavor with no embedded IRX payload arrays
-- `ps2_drivers_irximg_bootstrap.elf` - Universal bootstrap for USB/MX4SIO and internal HDD filesystems
+- `ps2_drivers_irximg_bootstrap.elf` - Universal bootstrap for USB/MX4SIO/MMCE and internal HDD filesystems
 - `ps2_drivers.irximg` - A deterministic, validated container with the canonical IRX set
 - Sample executables in `build/samples/*/` directories (if BUILD_SAMPLES=ON)
 
@@ -160,6 +167,11 @@ init_audio_driver();
 init_joystick_driver(true);
 ```
 
+For MMCE launches, the boot-only helpers preserve `mmce:`, `mmce0:` and
+`mmce1:` and select MMCEMAN, SIO2MAN, iomanX and fileXio. Use `mmce0:` for
+the first slot and `mmce1:` for the second. Rebuild and deploy the matching
+`ps2_drivers.irximg` when upgrading an external-image application.
+
 For `mass:`, `mass0:` and `mass1:`, current-boot image staging queries
 `USBMASS_IOCTL_GET_DRIVERNAME` on the open IRX image before resetting the IOP.
 When BDM identifies USB (`usb`) or MX4SIO (`sdc`), the boot-only helper starts
@@ -178,7 +190,7 @@ If the application uses `init_ps2_filesystem_driver()` instead, use `ps2_drivers
 ## Universal storage bootstrap
 
 One `ps2_drivers_irximg_bootstrap.elf` is now used as `BOOT.ELF` on **USB,
-MX4SIO, APA/PFS HDD, and ATA/BDM FAT/exFAT HDD**. Copy it next to the real
+MX4SIO, MMCE, APA/PFS HDD, and ATA/BDM FAT/exFAT HDD**. Copy it next to the real
 application and `elf_path.ini` (first line = target ELF), for example:
 
 ```text
@@ -360,7 +372,7 @@ For a simpler approach, use the unified filesystem driver that handles all stora
 #include <ps2_filesystem_driver.h>
 
 int main(int argc, char **argv) {
-    // Initialize all filesystem drivers (MC, USB, CDFS, HDD, MX4SIO)
+    // Initialize all filesystem drivers (MC, USB, CDFS, HDD, MX4SIO, MMCE)
     init_ps2_filesystem_driver();
 
     // Wait for a specific device to be ready
